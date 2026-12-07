@@ -154,6 +154,8 @@ object Extras {
 
     /** Zufalls-Beileger: Fahrscheinkontrolle (1 zu n). */
     const val CONTROL_CHANCE = 25
+    /** "Umgekehrte Wagenreihung" (gespiegelte Strecke): nur auf jeder n-ten Rueckfahrt, sonst haette sie jede zweite Pendlerkarte. */
+    const val REVERSED_CHANCE = 5
 
     val SPECIALS = listOf(
         Special("grenze", "Grenzgänger", "über Glanerbrug gefahren", Rarity.COMMON),
@@ -248,6 +250,7 @@ object Extras {
     }
 
     fun control(rideId: String) = rnd(rideId, "control").nextInt(CONTROL_CHANCE) == 0
+    fun reversed(rideId: String) = rnd(rideId, "reversed").nextInt(REVERSED_CHANCE) == 0
 
     /** Gefundene Sprueche merken (fuer die Spruchsammlung im Heft). */
     private fun found(ctx: Context, id: String) {

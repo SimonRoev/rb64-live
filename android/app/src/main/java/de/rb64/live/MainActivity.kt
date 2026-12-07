@@ -271,7 +271,7 @@ private fun AppRoot() {
         }
         BottomNav(
             listOf("Strecke" to RbIcons.route, "Abfahrten" to RbIcons.departures,
-                (if (ride != null) "Fahrt läuft" else "Fahrten") to RbIcons.rides),
+                (ride?.let { if (de.rb64.live.ride.RideService.isDeparted(it)) "Unterwegs" else "Wartet" } ?: "Fahrten") to RbIcons.rides),
             navTabs.indexOf(tab), center = 1,
         ) { tab = navTabs[it] }
     }
@@ -293,6 +293,10 @@ private fun DeparturesScreen(
     val snap = remember(tick) { Repo.load(ctx) }
     val favs = remember(tick) { Repo.favs(ctx) }
     val favIdx = remember(tick) { Repo.favIndex(ctx) }
+    val history by de.rb64.live.ride.RideStore.history.collectAsState()
+    var crash by remember { mutableStateOf(CrashReport.pending(ctx)) }
+    var crashSending by remember { mutableStateOf(false) }
+    val flipIdx = remember(tick, history) { Repo.flipSuggestion(ctx, history) }
     val route = remember(tick) { Repo.currentRoute(ctx) }
     val rel = remember(tick, now / 30_000) { Repo.currentRel(ctx, snap) }
     val refreshing = remember(tick, now) { Repo.isRefreshing(ctx) }
@@ -324,7 +328,7 @@ private fun DeparturesScreen(
         }
         if (rel != null) { UiRequests.openTrain.value = null; UiRequests.openRel.value = null }
     }
-    val rideDeparted = ride != null && de.rb64.live.ride.Analyzer.departures(ride.events).containsKey(ride.info.from)
+    val rideDeparted = ride != null && de.rb64.live.ride.RideService.isDeparted(ride)      // gleich wie die Benachrichtigung
     val lastRide by de.rb64.live.ride.RideStore.last.collectAsState()
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Notifier.onPinned(ctx, snap) }
     fun togglePin(r: Row, relId: String? = null) {
@@ -354,6 +358,7 @@ private fun DeparturesScreen(
         val sameHome = favs.all { it.a == favs.first().a }
         TopBar(
             title = "${rel?.from ?: Line.name(route.first)} → ${rel?.to ?: Line.name(route.second)}",
+            titleShort = "${rel?.from ?: Line.name(route.first)} → ${rel?.to ?: Line.name(route.second)}".replace("Münster Hbf", "Münster"),
             actions = {
                 IconBtn(RbIcons.swap, "Richtung tauschen", { Repo.toggleDirection(ctx); Rb64WidgetProvider.updateAll(ctx) }, tint = Rb.c.onHeader)
                 IconBtn(RbIcons.refresh, "Aktualisieren", { if (!refreshing) refresh(ctx) }, tint = Rb.c.onHeader, busy = refreshing)
@@ -391,8 +396,9 @@ private fun DeparturesScreen(
             verticalArrangement = Arrangement.spacedBy(Dim.s8),
         ) {
             if (ride != null) item {
-                Banner(if (rideDeparted) "Fahrt läuft: ${ride.info.train} → ${ride.info.to}" else "Du wartest auf ${ride.info.train} → ${ride.info.to}",
-                    kind = "info", sub = "Antippen zum Ansehen", onClick = onOpenRide)
+                Banner(de.rb64.live.ride.RideService.phaseTitle(ctx, ride), kind = "info",
+                    sub = if (rideDeparted) "Antippen zum Ansehen" else "GPS läuft, bis du einsteigst · antippen zum Ansehen",
+                    onClick = onOpenRide)
             }
             // gerade angekommen: kurze Rueckmeldung mit Weg zur Auswertung
             val lr = lastRide
@@ -405,6 +411,36 @@ private fun DeparturesScreen(
                 item {
                     Banner(st.text, kind = if (st.warn) "warn" else "info", sub = "Antippen zum Ausblenden",
                         onClick = { StatusStore.dismiss(ctx, st) })
+                }
+            }
+            // nach einem Absturz: Bericht anbieten (gesendet wird nur auf Antippen)
+            crash?.let { cr ->
+                item {
+                    Banner("RB64 Live ist am ${java.text.SimpleDateFormat("d.M. 'um' HH:mm", java.util.Locale.GERMANY).format(Date(cr.time))} abgestürzt",
+                        kind = "bad",
+                        sub = if (crashSending) "Wird gesendet …"
+                            else "Antippen, um den Fehlerbericht zu senden – Fehlerdetails und die letzten Fahrt-Ereignisse, ohne Standort.",
+                        onClick = {
+                            if (!crashSending) {
+                                crashSending = true
+                                CrashReport.send(ctx, cr) { ok ->
+                                    crashSending = false
+                                    if (ok) crash = null
+                                    android.widget.Toast.makeText(ctx, if (ok) "Danke, der Bericht ist angekommen."
+                                        else "Senden hat nicht geklappt – hast du Netz?", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onDismiss = { CrashReport.clear(ctx); crash = null })
+                }
+            }
+            // Strecke verkehrt herum eingerichtet (morgens immer Gegenrichtung gefahren): Umdrehen anbieten
+            flipIdx?.let { i -> favs.getOrNull(i) }?.let { f ->
+                item {
+                    Banner("Du fährst morgens meist ${Line.name(f.b)} → ${Line.name(f.a)}", kind = "info",
+                        sub = "Antippen, um die Strecke umzudrehen – dann zeigt die App morgens diese Richtung.",
+                        onClick = { Repo.flipFav(ctx, flipIdx); Rb64WidgetProvider.updateAll(ctx) },
+                        onDismiss = { Repo.dismissFlip(ctx, flipIdx) })
                 }
             }
             if (snap != null && stale) item {
@@ -538,9 +574,9 @@ private fun LiveScreen(tick: Int) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Strecke live", below = {
             Row(Modifier.height(Dim.touch), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Dim.s8)) {
-                StationPicker("von", range.first, exclude = range.second, onHeader = true) { Repo.setLiveRange(ctx, it, range.second) }
+                StationPicker("von", range.first, exclude = range.second, onHeader = true, modifier = Modifier.weight(1f, fill = false)) { Repo.setLiveRange(ctx, it, range.second) }
                 Text("–", style = Ts.text, color = Rb.c.onHeader)
-                StationPicker("bis", range.second, exclude = range.first, onHeader = true) { Repo.setLiveRange(ctx, range.first, it) }
+                StationPicker("bis", range.second, exclude = range.first, onHeader = true, modifier = Modifier.weight(1f, fill = false)) { Repo.setLiveRange(ctx, range.first, it) }
             }
         })
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Dim.s16),
@@ -640,10 +676,11 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(Dim.s8))
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Dim.rButton)).background(Rb.c.background)
                         .padding(start = Dim.s8), verticalAlignment = Alignment.CenterVertically) {
-                        StationPicker(null, f.a, exclude = f.b) { v -> saveFavs(favs.toMutableList().also { it[i] = f.copy(a = v) }) }
-                        Text(" ↔ ", style = Ts.text, color = muted)
-                        StationPicker(null, f.b, exclude = f.a) { v -> saveFavs(favs.toMutableList().also { it[i] = f.copy(b = v) }) }
-                        Spacer(Modifier.weight(1f))
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            StationPicker(null, f.a, exclude = f.b, modifier = Modifier.weight(1f, fill = false)) { v -> saveFavs(favs.toMutableList().also { it[i] = f.copy(a = v) }) }
+                            Text(" ↔ ", style = Ts.text, color = muted)
+                            StationPicker(null, f.b, exclude = f.a, modifier = Modifier.weight(1f, fill = false)) { v -> saveFavs(favs.toMutableList().also { it[i] = f.copy(b = v) }) }
+                        }
                         // Reihenfolge und Entfernen im Menue, damit jede Strecke eine Zeile bleibt
                         var menu by remember { mutableStateOf(false) }
                         Box {
@@ -695,9 +732,9 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     Text("Strecke live zeigen", style = Ts.text)
                     Text("Ausschnitt der Linie im Tab „Strecke“", style = Ts.small, color = muted)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Dim.s8)) {
-                        StationPicker("von", live.first, exclude = live.second) { Repo.setLiveRange(ctx, it, live.second); live = Repo.liveRange(ctx) }
+                        StationPicker("von", live.first, exclude = live.second, modifier = Modifier.weight(1f, fill = false)) { Repo.setLiveRange(ctx, it, live.second); live = Repo.liveRange(ctx) }
                         Text("–", style = Ts.text, color = muted)
-                        StationPicker("bis", live.second, exclude = live.first) { Repo.setLiveRange(ctx, live.first, it); live = Repo.liveRange(ctx) }
+                        StationPicker("bis", live.second, exclude = live.first, modifier = Modifier.weight(1f, fill = false)) { Repo.setLiveRange(ctx, live.first, it); live = Repo.liveRange(ctx) }
                     }
                 }
                 Divider()
@@ -749,8 +786,9 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 if (fenceOn) {
                     var autoOn by remember { mutableStateOf(de.rb64.live.ride.Fences.autoRide(ctx)) }
                     ToggleRow("Angehefteten Zug automatisch aufzeichnen",
-                        "Bist du am Bahnhof und dein angehefteter Zug fährt in den nächsten 20 Minuten, startet die Aufzeichnung " +
-                            "von selbst – statt des Vorschlags. Steigst du nicht ein, wird sie verworfen.", autoOn) { on ->
+                        "Kommst du an deinem Bahnhof an und dein angehefteter Zug fährt in den nächsten 20 Minuten, startet die " +
+                            "GPS-Aufzeichnung von selbst – mit einer kurzen Meldung. Steigst du nicht ein, endet sie mit einem Hinweis: " +
+                            "nichts gespeichert, nichts gesendet.", autoOn) { on ->
                         autoOn = on; de.rb64.live.ride.Fences.setAutoRide(ctx, on)
                     }
                 }
@@ -963,16 +1001,19 @@ private fun VisualsScreen(onBack: () -> Unit) {
 
 /** Haltestelle der RB64 waehlen (Chip mit Namen, Liste klappt auf). */
 @Composable
-internal fun StationPicker(label: String?, seq: Int, exclude: Int? = null, onHeader: Boolean = false, onPick: (Int) -> Unit) {
+internal fun StationPicker(label: String?, seq: Int, exclude: Int? = null, onHeader: Boolean = false,
+                           modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val fg = if (onHeader) Rb.c.onHeader else Rb.c.primary
     val bg = if (onHeader) Rb.c.onHeader.copy(alpha = 0.16f) else Rb.c.primaryTint
-    Box {
+    Box(modifier) {
         Box(Modifier.height(Dim.touch).clickable(role = Role.DropdownList) { open = true }, contentAlignment = Alignment.Center) {
             Row(Modifier.clip(RoundedCornerShape(Dim.rChip)).background(bg).padding(horizontal = Dim.s12, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (label != null) Text("$label ", style = Ts.small, color = fg.copy(alpha = 0.8f))
-                Text(Line.name(seq), style = Ts.smallStrong, color = fg)
+                // bei Platzmangel (zwei lange Namen auf 360 dp) mit "…" kuerzen statt den Rest aus dem Bild zu schieben
+                Text(Line.name(seq), style = Ts.smallStrong, color = fg, maxLines = 1, softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(RbIcons.chevronDown, null, tint = fg, modifier = Modifier.padding(start = Dim.s4).size(Dim.iconSmall))
             }
         }

@@ -130,6 +130,16 @@ private fun prefs(ctx: android.content.Context) = de.rb64.live.Repo.prefs(ctx)
  */
 @Composable
 fun TicketCard(t: Ticket, modifier: Modifier = Modifier) {
+    // Die Karte ist ein gestaltetes Bild mit fest gesetzten Schriften: Systemschriftgroesse nicht anwenden,
+    // sonst laufen Namen und Stempel ueber die Kanten (wie beim Teilen-Bild)
+    val d = LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides androidx.compose.ui.unit.Density(d.density, 1f)) {
+        TicketCardBody(t, modifier)
+    }
+}
+
+@Composable
+private fun TicketCardBody(t: Ticket, modifier: Modifier = Modifier) {
     // Drehen mit dem Finger: zur Seite ziehen dreht die Karte mit, beim Loslassen rastet sie auf einer Seite ein.
     var face by rememberSaveable(t.id) { mutableFloatStateOf(0f) }
     val angle = remember(t.id) { Animatable(face) }
@@ -330,7 +340,7 @@ private fun short(n: String) = when (n) {
     else -> if (n.length > 8) n.take(6) + "." else n
 }
 
-/** Schematische Strecke: gleiche Abstaende, Kreuzung als Marke. Bei der Ehrenrunde gespiegelt. */
+/** Schematische Strecke: gleiche Abstaende, Kreuzung als Marke. Auf manchen Rueckfahrten gespiegelt. */
 @Composable
 private fun RouteStrip(t: Ticket) {
     val tm = rememberTextMeasurer()
@@ -339,7 +349,7 @@ private fun RouteStrip(t: Ticket) {
         Canvas(Modifier.fillMaxWidth().height(70.dp).padding(horizontal = 26.dp)) {
             val n = t.stops.size
             val y = 30.dp.toPx()
-            fun x(k: Int): Float { val f = if (n <= 1) 0f else k / (n - 1f); return (if (t.mirrored) 1f - f else f) * size.width }
+            fun x(k: Int): Float { val f = if (n <= 1) 0f else k / (n - 1f); return (if (t.reversed) 1f - f else f) * size.width }
             drawLine(LINE, Offset(0f, y), Offset(size.width, y), 10.dp.toPx(), StrokeCap.Round)
             drawLine(line, Offset(0f, y), Offset(size.width, y), 6.dp.toPx(), StrokeCap.Round)
             t.stops.forEachIndexed { k, st ->
@@ -361,7 +371,7 @@ private fun RouteStrip(t: Ticket) {
                 }
             }
         }
-        if (t.mirrored) Text("Heute in umgekehrter Wagenreihung.", style = SANS.copy(fontSize = 10.sp, fontStyle = FontStyle.Italic, color = GREY),
+        if (t.reversed) Text("Heute in umgekehrter Wagenreihung.", style = SANS.copy(fontSize = 10.sp, fontStyle = FontStyle.Italic, color = GREY),
             modifier = Modifier.fillMaxWidth().padding(top = 0.dp), textAlign = TextAlign.Center)
     }
 }

@@ -38,7 +38,8 @@ data class Ticket(
     val cls: TicketClass, val wear: Wear, val specialReason: String?, val ironed: Boolean,
     val wagen: Int, val platz: Int, val window: Boolean,
     val spruch: String, val agb: String, val beileger: Beileger?,
-    val mirrored: Boolean, val serial: String, val nthInMonth: Int, val ordinal: Int,
+    /** mirrored = Rueckfahrt am selben Tag (Stempel "Ehrenrunde"), reversed = Strecke dabei gespiegelt gedruckt. */
+    val mirrored: Boolean, val reversed: Boolean, val serial: String, val nthInMonth: Int, val ordinal: Int,
     val firstRide: Long?, val arrMeasured: Long?, val arrPlanEpoch: Long?, val freeStops: Int,
     /** Letzte fruehere Fahrt mit gleichem Wagen und Platz (Gimmick an der Klassen-Ziffer). */
     val seatSeen: Long?,
@@ -225,7 +226,7 @@ object Tickets {
             minutes = minutes, km = meta.km, vmax = vmax, stops = stops, crossing = crossing,
             cls = cls, wear = wear, specialReason = special, ironed = ironed,
             wagen = wagen, platz = platz, window = window, spruch = line.text, agb = AGB[seed % AGB.size], beileger = beileger,
-            mirrored = mirrored, serial = "0064-${DM.format(Date(s.started))}-$digits", nthInMonth = nthInMonth, ordinal = ordinal,
+            mirrored = mirrored, reversed = mirrored && Extras.reversed(i.id), serial = "0064-${DM.format(Date(s.started))}-$digits", nthInMonth = nthInMonth, ordinal = ordinal,
             firstRide = firstRide, arrMeasured = arrM, arrPlanEpoch = arrPlanEpoch, freeStops = freeStops,
             seatSeen = older.lastOrNull { m ->
                 weekday(m.started) == wagen && (cal(m.started).get(Calendar.MINUTE) + lineBetween(m.from, m.to).size - 1) == platz

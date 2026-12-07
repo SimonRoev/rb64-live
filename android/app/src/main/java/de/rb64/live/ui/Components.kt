@@ -45,6 +45,10 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -164,7 +168,10 @@ fun Collapsible(title: String, open: Boolean, onToggle: () -> Unit, modifier: Mo
 }
 
 @Composable
-fun Pill(text: String, fg: Color, bg: Color) {
+fun Pill(text: String, fg: Color, bg: Color) = Pill(androidx.compose.ui.text.AnnotatedString(text), fg, bg)
+
+@Composable
+fun Pill(text: androidx.compose.ui.text.AnnotatedString, fg: Color, bg: Color) {
     Text(text, style = Ts.smallBold, color = fg, maxLines = 1,
         modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(bg).padding(horizontal = Dim.s12, vertical = Dim.s4))
 }
@@ -229,6 +236,7 @@ fun TopBar(
     title: String,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    titleShort: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
     below: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
@@ -240,11 +248,31 @@ fun TopBar(
     ) {
         Row(Modifier.fillMaxWidth().height(Dim.touch), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconBtn(RbIcons.back, "Zurück", onBack, tint = Rb.c.onHeader)
-            Text(title, style = Ts.titleBold, color = Rb.c.onHeader, maxLines = 1, modifier = Modifier.weight(1f))
+            FitText(listOfNotNull(title, titleShort?.takeIf { it != title }), Ts.titleBold, Rb.c.onHeader, Modifier.weight(1f))
             actions()
             LocalOpenSettings.current?.let { IconBtn(RbIcons.settings, "Einstellungen", it, tint = Rb.c.onHeader) }
         }
         below?.invoke(this)
+    }
+}
+
+/**
+ * Einzeiliger Text, der in die Breite passt: erst etwas kleiner (bis 85 %), dann die Kurzform (bis 78 %),
+ * zuletzt mit "…". Vorab gemessen, also ohne Flackern - z. B. "Münster Hbf → Burgsteinfurt" in der Kopfleiste.
+ */
+@Composable
+fun FitText(texts: List<String>, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val maxW = constraints.maxWidth
+        val pick = androidx.compose.runtime.remember(texts, style, maxW) {
+            val tries = texts.mapIndexed { i, t -> (if (i == 0) listOf(1f, 0.92f, 0.85f) else listOf(1f, 0.92f, 0.85f, 0.78f)).map { t to it } }.flatten()
+            tries.firstOrNull { (t, k) ->
+                measurer.measure(t, style.copy(fontSize = style.fontSize * k), maxLines = 1, softWrap = false).size.width <= maxW
+            } ?: (texts.last() to 0.78f)
+        }
+        Text(pick.first, style = style.copy(fontSize = style.fontSize * pick.second), color = color,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -267,7 +295,8 @@ fun HeaderChip(text: String, selected: Boolean, first: Boolean = true, last: Boo
 
 /** Hinweisstreifen (Ecken 12). kind: warn | bad | info */
 @Composable
-fun Banner(text: String, kind: String = "warn", sub: String? = null, onClick: (() -> Unit)? = null) {
+fun Banner(text: String, kind: String = "warn", sub: String? = null, onClick: (() -> Unit)? = null,
+           onDismiss: (() -> Unit)? = null) {
     val (fg, bg) = when (kind) {
         "bad" -> Rb.c.bad to Rb.c.badBg
         "info" -> Rb.c.primary to Rb.c.primaryTint
@@ -279,9 +308,14 @@ fun Banner(text: String, kind: String = "warn", sub: String? = null, onClick: ((
         horizontalArrangement = Arrangement.spacedBy(Dim.s8),
     ) {
         Icon(RbIcons.warning, null, tint = fg, modifier = Modifier.size(Dim.iconSmall).padding(top = 1.dp))
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(text, style = if (sub != null) Ts.smallStrong else Ts.small, color = fg)
             if (sub != null) Text(sub, style = Ts.small, color = fg)
+        }
+        // optional: Ausblenden (eigene Tippflaeche, loest nicht onClick aus)
+        if (onDismiss != null) Box(Modifier.size(32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onDismiss),
+            contentAlignment = Alignment.Center) {
+            Icon(RbIcons.close, "Ausblenden", tint = fg, modifier = Modifier.size(Dim.iconSmall))
         }
     }
 }

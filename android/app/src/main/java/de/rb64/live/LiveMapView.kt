@@ -205,7 +205,11 @@ fun LiveMapCard(map: LiveMap, lo: Int, hi: Int, crossings: List<Crossing>, myTra
                 map.trains.joinToString { "${it.train} nach ${if (it.toEnschede) "Enschede" else "Münster"}" + (if (it.delay >= 1) " plus ${it.delay}" else "") }
         }) {
             val px = density
-            val lineX = 128.0
+            // Platz links fuer die Halte-Namen nach dem laengsten Namen (grosse Systemschrift), hoechstens 45 % der Breite
+            val nameW = map.stations.maxOfOrNull { st ->
+                tm.measure(st.name, Ts.smallStrong, softWrap = false, maxLines = 1).size.width / px.toDouble()
+            } ?: 84.0
+            val lineX = (nameW + 44).coerceIn(128.0, size.width / px * 0.45)
             fun pos(d: Double) = Offset(((lineX + xOffAt(d)) * px).toFloat(), (yOfDist(d) * px).toFloat())
             val colX = ((lineX + 36) * px).toFloat()
             val colW = (size.width - colX - 20 * px) / 2
@@ -214,8 +218,9 @@ fun LiveMapCard(map: LiveMap, lo: Int, hi: Int, crossings: List<Crossing>, myTra
             listOf(true, false).forEachIndexed { k2, up ->
                 val x0 = colX + k2 * (colW + 8 * px)
                 drawChevron(Offset(x0 + 6 * px, 18 * px), up, c.muted, 4.5f * px)
-                val lay = tm.measure(Line.name(if (up) hi else lo), Ts.small.copy(color = c.muted),
-                    constraints = Constraints(maxWidth = (colW - 16 * px).toInt().coerceAtLeast(1)), maxLines = 1)
+                val lay = tm.measure(Line.name(if (up) hi else lo).replace("Münster Hbf", "Münster"), Ts.small.copy(color = c.muted),
+                    constraints = Constraints(maxWidth = (colW - 16 * px).toInt().coerceAtLeast(1)), maxLines = 1,
+                    softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 drawText(lay, topLeft = Offset(x0 + 16 * px, 18 * px - lay.size.height / 2f))
             }
 
@@ -245,7 +250,8 @@ fun LiveMapCard(map: LiveMap, lo: Int, hi: Int, crossings: List<Crossing>, myTra
                     drawCircle(c.graphic, 5 * px, o, style = Stroke(2.5f * px))
                 }
                 val lay = tm.measure(st.name, (if (st.wait || s == lo || s == hi) Ts.smallStrong else Ts.small).copy(color = c.onSurface),
-                    constraints = Constraints(maxWidth = ((lineX - 44) * px).toInt()), maxLines = 1)
+                    constraints = Constraints(maxWidth = ((lineX - 44) * px).toInt()), maxLines = 1,
+                    softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 drawText(lay, topLeft = Offset(o.x - 18 * px - lay.size.width, o.y - lay.size.height / 2f))
             }
 

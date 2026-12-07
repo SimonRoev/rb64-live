@@ -1,10 +1,10 @@
 {
-  "versionCode": 17,
-  "versionName": "0.16.1",
-  "date": "2026-11-25",
+  "versionCode": 21,
+  "versionName": "0.17.3",
+  "date": "2026-12-07",
   "url": "https://simonroev.github.io/rb64-live/download/rb64-live.apk",
   "page": "https://simonroev.github.io/rb64-live/#download",
-  "sha256": "6f75cc61664eb91d6d8f3e31c6e57d544c704a76ad74f923b84ec8c6fae4134c",
-  "size": 6417165,
-  "notes": "Alle Karten auf einen Blick, automatisch aufzeichnen, sparsamer mit Daten, App fünfmal kleiner"
+  "sha256": "780cf846e7cbf3cdac68ee28202b7274f6294bf387276ac952e166af1cb69c1b",
+  "size": 6779662,
+  "notes": "Verspätung am Ziel auf einen Blick (+6 › +15), Widget zeigt deinen Zug, automatischer Start zuverlässiger, Live schon vor der Abfahrt"
 }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Listenzeile 56: Abfahrt (farbig nur bei Pille), Plan durchgestrichen, Ankunft; rechts Pille oder "meist +X" -->
+<!-- Listenzeile 56: Abfahrt (farbig nur bei Pille), Ankunft; darunter Plan und Grund; rechts Pille oder "meist +X" -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/row"
     android:layout_width="match_parent"
@@ -30,16 +30,10 @@
                 android:textColor="@color/widget_text"
                 android:textSize="20sp" />
             <TextView
-                android:id="@+id/dep_plan"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:textColor="@color/widget_muted"
-                android:textSize="13sp"
-                android:visibility="gone" />
-            <TextView
                 android:id="@+id/arr"
                 android:layout_width="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:textColor="@color/widget_muted"
@@ -58,6 +52,7 @@
 
     <TextView
         android:id="@+id/pill"
+        android:maxLines="1"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"

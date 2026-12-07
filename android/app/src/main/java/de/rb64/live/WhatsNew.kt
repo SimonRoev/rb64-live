@@ -50,6 +50,39 @@ object WhatsNew {
     data class Release(val code: Int, val name: String, val items: List<Item>)
 
     val RELEASES: List<Release> = listOf(
+        Release(21, "0.17.3", listOf(
+            Item(RbIcons.play, "Automatischer Start zuverlässiger",
+                "Android meldet „du bist am Bahnhof“ manchmal zu spät. Ist dein angehefteter Zug kurz vor der Abfahrt, " +
+                    "prüft die App deshalb zusätzlich selbst, ob du schon am Bahnhof bist – der Standort wird nur verglichen, nicht gespeichert."),
+            Item(RbIcons.live, "Live auch vor der Abfahrt",
+                "Teilt jemand im Zug seine Position, siehst du schon beim Warten, wo dein Zug gerade ist – auf dem Sperrbildschirm " +
+                    "und in der Aufzeichnung. Und „Zug ist schon da“ steht nur noch, wenn er wirklich da ist."),
+            Item(RbIcons.clock, "Verspätung am Ziel sichtbar",
+                "Kommt ein Zug deutlich später an, als er abfährt, steht beides da: „+6 › +15“ heißt 6 Minuten bei der Abfahrt, " +
+                    "15 bei der Ankunft. Das Widget zeigt oben außerdem den Zug, mit dem du gerade fährst."),
+        )),
+        Release(19, "0.17.1", listOf(
+            Item(RbIcons.play, "Automatisch aufzeichnen, klarer",
+                "Startet die Aufzeichnung von selbst, bekommst du eine kurze Meldung. Bis zum Einsteigen heißt sie „Aufzeichnung bereit“ " +
+                    "und hat nur „Nicht mitfahren“; „Signal“ und „Sehr voll“ gibt es erst im Zug. Fällt dein Zug aus, kannst du auf den " +
+                    "nächsten wechseln, und steigst du nicht ein, sagt dir die App, dass nichts gespeichert wurde."),
+            Item(RbIcons.check, "Stabiler",
+                "Antippen von „Anheften“ lässt die App nicht mehr hängen, und eine laufende Aufzeichnung übersteht einen Absturz besser."),
+        )),
+        Release(18, "0.17", listOf(
+            Item(RbIcons.live, "Live auf einen Blick",
+                "Teilt jemand im Zug seine Position, steht auf dem Sperrbildschirm „Dein Zug live“ mit dem aktuellen Halt, " +
+                    "und oben in der Leiste zeigt der Zug kleine Funkwellen."),
+            Item(RbIcons.swap, "Richtige Richtung, auch wenn du dich vertippst",
+                "Startest du die Aufzeichnung am Ziel deiner Strecke, nimmt die App gleich den Zug zurück. Fährst du morgens " +
+                    "meist andersherum, bietet sie an, deine Strecke umzudrehen."),
+            Item(RbIcons.play, "Automatisch aufzeichnen klappt früher",
+                "Die Aufzeichnung deines angehefteten Zugs startet schon, wenn du am Bahnhof ankommst – auch wenn der Zug gleich kommt."),
+            Item(RbIcons.warning, "Fehlerberichte",
+                "Stürzt die App ab, fragt sie beim nächsten Öffnen, ob du einen Bericht schicken möchtest. Gesendet wird nur auf Antippen, ohne Standort."),
+            Item(RbIcons.check, "Besser lesbar",
+                "Lange Bahnhofsnamen und große Systemschrift passen jetzt überall: Kopfleiste, Widget, Karten und Auswertung."),
+        )),
         Release(16, "0.16", listOf(
             Item(RbIcons.rides, "Alle Karten auf einen Blick",
                 "Im Stempelheft unter „Karten“: alle deine Fahrkarten, nach Monat oder Seltenheit sortiert. Antippen zeigt sie groß, " +

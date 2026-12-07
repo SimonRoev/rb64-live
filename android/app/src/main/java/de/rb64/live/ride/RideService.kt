@@ -45,8 +45,8 @@ class RideService : Service() {
             if (now - cur.started > 3 * 3600_000L) { finishRide(); return }
             val pts = r.locations.filter { Stations.inCorridor(it.latitude, it.longitude) }
                 .map { Pt(it.time, it.latitude, it.longitude, if (it.hasSpeed()) it.speed else -1f, it.accuracy) }
-            // Punkte und Halte in einem Schritt; auf die Platte hoechstens alle 20 s (spart Akku und Speicher)
-            val persist = now - lastSave >= 20_000L
+            // Punkte und Halte in einem Schritt; auf die Platte hoechstens alle 10 s (spart Akku und Speicher)
+            val persist = now - lastSave >= 10_000L          // alle 10 s sichern (Absturz, Neustart)
             if (persist) lastSave = now
             RideStore.update(this@RideService, persist) { s ->
                 val all = s.points + pts
@@ -57,23 +57,37 @@ class RideService : Service() {
             // sobald die Abfahrt gemessen ist: war es wirklich der gewaehlte Zug?
             // falsche Richtung gewaehlt (z. B. "Burgsteinfurt -> Muenster" angetippt, aber Richtung Burgsteinfurt
             // eingestiegen): auf die passende Strecke und den Zug zur gemessenen Abfahrt umstellen
+            // am gewaehlten Ziel gestartet (z. B. "Burgsteinfurt -> Muenster" angetippt, aber in Muenster am Bahnsteig):
+            // gleich den naechsten Zug in die Gegenrichtung nehmen, nicht erst nach dem ersten Halt
+            if (!dirChecked && now - s0.started < 3 * 60_000L) {
+                val swapped = correctAtStart(this@RideService, s0)
+                if (swapped !== s0) {
+                    trainChecked = false; exitTicked = false
+                    de.rb64.live.Repo.prefs(this@RideService).edit().remove("ride_boarded").apply()
+                    RideStore.update(this@RideService) { swapped }
+                    de.rb64.live.RideLog.add(this@RideService, "Am Ziel gestartet: ${s0.info.train} ${s0.info.from}->${s0.info.to} => ${swapped.info.train} ${swapped.info.from}->${swapped.info.to}")
+                    return
+                }
+            }
             if (!dirChecked) {
                 val fixed = correctDirection(this@RideService, s0)
                 if (fixed !== s0) {
                     dirChecked = true; trainChecked = true; exitTicked = false
                     de.rb64.live.Repo.prefs(this@RideService).edit().remove("ride_boarded").apply()
                     RideStore.update(this@RideService) { fixed }
-                    android.util.Log.i("RideService", "Richtung korrigiert: ${s0.info.from}->${s0.info.to} => ${fixed.info.from}->${fixed.info.to}")
-                } else if (s0.points.mapNotNull { de.rb64.live.LiveGps.seqAt(it.lat, it.lon) }.let { q ->
+                    de.rb64.live.RideLog.add(this@RideService, "Richtung korrigiert: ${s0.info.train} ${s0.info.from}->${s0.info.to} => ${fixed.info.train} ${fixed.info.from}->${fixed.info.to}")
+                } else if (s0.points.filter { it.acc <= 60f }.mapNotNull { de.rb64.live.LiveGps.seqAt(it.lat, it.lon) }.let { q ->
                         q.size >= 10 && progress(s0, q.last()) - progress(s0, q.first()) >= 0.8 }) dirChecked = true
             }
             if (!trainChecked && Analyzer.departures(ev).containsKey(s0.info.from)) {
                 trainChecked = true
+                val before = s0.info.train
                 RideStore.update(this@RideService) { correctTrain(this@RideService, it) }
+                RideStore.state.value?.info?.train?.takeIf { it != before }?.let { de.rb64.live.RideLog.add(this@RideService, "Zug korrigiert: $before => $it") }
             }
             val s = RideStore.state.value ?: return
             // nicht eingestiegen (automatisch gestartet und weggegangen, oder Zug laengst weg): still verwerfen
-            if (notBoarded(s, r.lastLocation)) { finishRide(); return }
+            if (notBoarded(s, r.lastLocation)) { de.rb64.live.RideLog.add(this@RideService, "Nicht eingestiegen erkannt (${s.info.train})"); finishRide(); return }
             shareLive(s, r.lastLocation)
             val beforeLast = s.info.stops.getOrNull(s.info.stops.size - 2)
             val lastSt = ev.lastOrNull { it.station != null }
@@ -81,12 +95,17 @@ class RideService : Service() {
                 exitTicked = true
                 exitTick()
             }
-            // am Ziel angekommen und steht dort >= 30 s -> fertig
+            // am Ziel angekommen und steht dort >= 30 s -> fertig (nur nach echtem Einstieg, nicht: am Ziel gestartet)
             val last = ev.lastOrNull()
             if (last != null && last.station == s.info.to && last.dep == null &&
-                System.currentTimeMillis() - last.arr >= 30_000) { finishRide(); return }
+                System.currentTimeMillis() - last.arr >= 30_000 && isBoarded(s)) { de.rb64.live.RideLog.add(this@RideService, "Am Ziel ${s.info.to} angekommen"); finishRide(); return }
+            // kurzer Halt am Ziel und schon weitergegangen (Rad, zuegig zu Fuss): am Ziel gehalten und > 400 m weg -> fertig
+            val loc0 = r.lastLocation
+            val dest = Stations.byName(s.info.to)
+            if (ev.any { it.station == s.info.to } && dest != null && loc0 != null && loc0.accuracy < 100f &&
+                dest.distanceTo(loc0.latitude, loc0.longitude) > 400f && isBoarded(s)) { de.rb64.live.RideLog.add(this@RideService, "Am Ziel ${s.info.to} gehalten und weitergegangen"); finishRide(); return }
             // Sicherheitsnetz: nach 3 h beenden
-            if (System.currentTimeMillis() - s.started > 3 * 3600_000L) { finishRide(); return }
+            if (System.currentTimeMillis() - s.started > 3 * 3600_000L) { de.rb64.live.RideLog.add(this@RideService, "3 h erreicht, beenden"); finishRide(); return }
             notifyOngoing()
         }
     }
@@ -104,18 +123,25 @@ class RideService : Service() {
         val auto = de.rb64.live.Repo.prefs(this).getString("ride_auto", null) == s.info.id
         val now = System.currentTimeMillis()
         val dep = liveRow(this, s.info)?.depEpoch ?: s.info.depEpochPlanned
-        if (now > dep + (if (auto) 15 else 30) * 60_000L) return true
+        if (now > dep + (if (auto) 15 else 30) * 60_000L) {
+            discardWhy = if (liveRow(this, s.info)?.cancelled == true) "Der Zug ist ausgefallen" else "Der Zug ist ohne dich abgefahren"
+            return true
+        }
         if (!auto) return false
         // ohne neuen Standort (Minuten-Takt): nur den laufenden "weg vom Bahnhof"-Zaehler auswerten, nicht zuruecksetzen
-        if (l == null) return awaySince > 0L && now - awaySince >= 4 * 60_000L
+        if (l == null) return (awaySince > 0L && now - awaySince >= 4 * 60_000L).also { if (it) discardWhy = "Du hast den Bahnhof verlassen" }
         val st = Stations.byName(s.info.from)
         // weg vom Bahnhof, aber nicht ein Stueck die Strecke entlang (ein Zug, der vor einem Signal steht, bleibt)
         val ahead = l?.let { de.rb64.live.LiveGps.seqAt(it.latitude, it.longitude) }?.let { q -> progress(s, q) >= 0.25 } ?: false
         val away = st != null && l != null && l.accuracy < 100f && st.distanceTo(l.latitude, l.longitude) > 500f && !ahead
         if (!away) { awaySince = 0L; return false }
         if (awaySince == 0L) awaySince = now
-        return now - awaySince >= 4 * 60_000L
+        return (now - awaySince >= 4 * 60_000L).also { if (it) discardWhy = "Du hast den Bahnhof verlassen" }
     }
+
+    /** Warum zuletzt ohne Einstieg verworfen wurde (fuer den Hinweis); null = von Hand beendet. */
+    private var discardWhy: String? = null
+    private var cancelAlerted = false
 
     /**
      * Live-Position teilen (falls eingeschaltet): erst nach der Abfahrt am Einstieg (Warten am Bahnsteig ist keine
@@ -130,8 +156,14 @@ class RideService : Service() {
         val pastLimit = here != null && limit > 0 && progress(s, here) >= progress(s, limit) - 0.05
         val arrived = s.events.any { it.station == s.info.to }
         // im Zug: entweder schon sicher eingestiegen oder gerade mit Zugtempo unterwegs (gleich nach der Abfahrt)
-        val moving = isBoarded(s) || ((Analyzer.speedKmh(s.points) ?: 0) >= 25 && depAtTrainTime(this, s))
-        val sharing = deps.containsKey(s.info.from) && s.info.to != s.info.from && !arrived && !pastLimit && moving
+        val now = System.currentTimeMillis()
+        // eingestiegen UND gerade wie ein Zug unterwegs (in den letzten 2 min >= 15 km/h oder am Bahnhof) -
+        // wer frueher aussteigt und weitergeht, sendet nicht weiter
+        val trainLike = s.points.any { now - it.t < 120_000L && it.speed * 3.6f >= 15f } ||
+            (l != null && Stations.near(l.latitude, l.longitude) != null)
+        val moving = (isBoarded(s) && trainLike) || ((Analyzer.speedKmh(s.points) ?: 0) >= 25 && depAtTrainTime(this, s))
+        // abgefahren: gemessen am Einstieg - oder sicher im Zug (Abfahrt nicht erkannt, z. B. nach Richtungskorrektur)
+        val sharing = (deps.containsKey(s.info.from) || isBoarded(s)) && s.info.to != s.info.from && !arrived && !pastLimit && moving
         if (sharing && l != null && Stations.inCorridor(l.latitude, l.longitude))
             de.rb64.live.LiveGps.onLocation(this, s.info.train, l.latitude, l.longitude)
         else if (!sharing && liveWasOn) de.rb64.live.LiveGps.stop()
@@ -147,6 +179,8 @@ class RideService : Service() {
         if (p.getString("ride_boarded", null) == s.info.id) return true
         if (!boarded(this, s)) return false
         p.edit().putString("ride_boarded", s.info.id).apply()
+        de.rb64.live.RideLog.add(this, "Eingestiegen erkannt (${s.info.train})")
+        de.rb64.live.Notifier.mute(this, s.info.relId)          // im Zug: keine Meldungen mehr zu dieser Strecke
         return true
     }
 
@@ -172,37 +206,52 @@ class RideService : Service() {
                 val fresh = info != null && RideStore.state.value == null
                 if (fresh) {
                     RideStore.start(this, info!!)
+                    discardWhy = null; cancelAlerted = false
+                    de.rb64.live.RideLog.add(this, "Start ${info.train} ${info.from}->${info.to} (ab ${info.depPlanned})" +
+                        if (de.rb64.live.Repo.prefs(this).getString("ride_auto", null) == info.id) " automatisch" else "")
                     exitTicked = false; trainChecked = false; awaySince = 0L; dirChecked = false   // Merker gelten je Fahrt
                 }
                 if (RideStore.state.value == null) { bail(); return START_NOT_STICKY }
                 if (!goForeground()) {
                     // Android laesst den Dienst nicht starten (z. B. aus dem Hintergrund): keine halbe Fahrt zuruecklassen
                     if (fresh) RideStore.discard(this)
+                    de.rb64.live.RideLog.add(this, "Start abgelehnt: Android laesst den Dienst nicht in den Vordergrund")
                     stopSelf(); return START_NOT_STICKY
                 }
                 requestUpdates()
                 getSystemService(NotificationManager::class.java).cancel(PROMPT_NOTIF_ID)
-                RideStore.state.value?.info?.relId?.let { de.rb64.live.Notifier.mute(this, it) }
+                // stumm geschaltet wird erst beim Einstieg: faellt der Zug vorher aus, soll die Meldung noch kommen
                 de.rb64.live.Notifier.cancelTrainNotifications(this)
+                RideStore.state.value?.takeIf { fresh && isAuto(this, it) }?.let { noticeAutoStart(it) }
                 de.rb64.live.Notifier.onPinned(this, de.rb64.live.Repo.load(this))
             }
             ACTION_TAG -> {
+                // alte Benachrichtigung von vor der Abfahrt: dort gab es die Knoepfe noch, Markierung dann verwerfen
+                if (RideStore.state.value?.let { isDeparted(it) } != true) { notifyOngoing(); return START_STICKY }
                 val kind = intent.getStringExtra("kind") ?: "signal"
                 val p = RideStore.state.value?.points?.lastOrNull()
                 RideStore.update(this) { it.copy(tags = it.tags + Tag(System.currentTimeMillis(), kind, p?.lat, p?.lon)) }
                 notifyOngoing()
             }
             ACTION_STOP -> finishRide()
+            ACTION_NEXT -> { switchToNext(); notifyOngoing() }
             ACTION_REFRESH -> notifyOngoing()
             else -> {   // Neustart durch das System oder die App: laufende Fahrt fortsetzen
                 val s = RideStore.state.value
                 if (s == null) { bail(); return START_NOT_STICKY }
-                if (!goForeground()) { stopSelf(); return START_NOT_STICKY }
+                if (!goForeground()) {
+                    de.rb64.live.RideLog.add(this, "Neustart ${s.info.train}: Vordergrund abgelehnt, Fahrt bleibt gespeichert")
+                    stopSelf(); return START_NOT_STICKY
+                }
                 // liegengebliebene Fahrt (z. B. App-Update mitten in der Fahrt, lange her): ohne neues GPS abschliessen,
                 // damit kein Punkt von woanders (etwa zu Hause) an die alte Fahrt gehaengt wird
                 val lastT = s.points.lastOrNull()?.t ?: s.started
                 val now = System.currentTimeMillis()
-                if (now - s.started > 3 * 3600_000L || now - lastT > 20 * 60_000L) { finishRide(); return START_NOT_STICKY }
+                if (now - s.started > 3 * 3600_000L || now - lastT > 20 * 60_000L) {
+                    de.rb64.live.RideLog.add(this, "Neustart ${s.info.train}: liegengeblieben (letzter Punkt vor ${(now - lastT) / 60_000} min), abschliessen")
+                    finishRide(); return START_NOT_STICKY
+                }
+                de.rb64.live.RideLog.add(this, "Neustart ${s.info.train}: Aufzeichnung fortgesetzt (Luecke ${(now - lastT) / 1000} s)")
                 requestUpdates()
             }
         }
@@ -247,11 +296,28 @@ class RideService : Service() {
         de.rb64.live.LiveGps.stop()
         // vor der Abfahrt abgebrochen (z. B. frueh "Ich fahre mit" gedrueckt): nichts speichern oder hochladen
         val cur = RideStore.state.value
-        val wasBoarded = cur != null && isBoarded(cur)
+        // eine echte Zugfahrt (ein gutes Stueck mit Zugtempo die Strecke entlang) nie still verwerfen, auch wenn der
+        // Einstieg nicht sauber erkannt wurde (z. B. Aufzeichnung erst nach der Abfahrt gestartet)
+        val trainLike = cur != null && looksLikeTrainRide(cur)
+        val wasBoarded = cur != null && (isBoarded(cur) || trainLike)
         de.rb64.live.Repo.prefs(this).edit().remove("ride_boarded").apply()
+        if (cur != null) de.rb64.live.RideLog.add(this, "Ende ${cur.info.train}: " + when {
+            !wasBoarded -> "verworfen (nicht eingestiegen)"
+            !isBoarded(cur) -> "gespeichert (Zugfahrt erkannt, Einstieg unklar)"
+            else -> "gespeichert"
+        } + ", ${cur.points.size} Punkte")
         if (cur != null && !wasBoarded) {
             RideStore.discard(this)
+            // diesen Zug nicht gleich wieder automatisch starten oder vorschlagen (z. B. DWELL nach "Nicht mitfahren")
+            val depAt = liveRow(this, cur.info)?.depEpoch ?: cur.info.depEpochPlanned
+            de.rb64.live.Repo.prefs(this).edit().putString("auto_skip", "${cur.info.train}|${depAt + 30 * 60_000L}").apply()
+            getSystemService(NotificationManager::class.java).cancel(NOTICE_ID)
+            discardWhy?.let { why -> noticeDiscarded(cur, why) }
+            discardWhy = null
             de.rb64.live.Repo.prefs(this).edit().remove("mute_${cur.info.relId}").apply()   // Meldungen wieder an
+            // nach einem Richtungstausch auch die Gegenrichtung (beim Start stumm geschaltet) wieder freigeben
+            val back = de.rb64.live.Snapshot.parseRelId(cur.info.relId)?.let { (x, y) -> de.rb64.live.Snapshot.relId(y, x) }
+            if (cur.info.corrected != null && back != null) de.rb64.live.Repo.prefs(this).edit().remove("mute_$back").apply()
             de.rb64.live.Notifier.onPinned(this, de.rb64.live.Repo.load(this))
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return
         }
@@ -259,6 +325,7 @@ class RideService : Service() {
         val done = RideStore.finish(this)
         // angehefteter Zug ist mit dieser Fahrt erledigt (auch wenn der Zug korrigiert wurde: beide pruefen)
         cur?.info?.train?.let { de.rb64.live.Notifier.onRideFinished(this, it) }
+        cur?.info?.corrected?.let { de.rb64.live.Notifier.onRideFinished(this, it) }      // vor einer Korrektur gewaehlt
         done?.info?.train?.let { de.rb64.live.Notifier.onRideFinished(this, it) }
         if (done != null) {
             // Dienst laeuft weiter, bis die Fahrt oben ist (hoechstens 2 min) - sonst friert Android die App im
@@ -284,6 +351,67 @@ class RideService : Service() {
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    /** Kurze Meldung (eigene ID, verschwindet von selbst). */
+    private fun notice(title: String, text: String, alert: Boolean, timeoutMs: Long, vararg actions: Notification.Action) {
+        val b = Notification.Builder(this, if (alert) CH_PROMPT else CH_RIDE)
+            .setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true).setTimeoutAfter(timeoutMs).setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(PendingIntent.getActivity(this, 5, Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE))
+        actions.forEach { b.addAction(it) }
+        getSystemService(NotificationManager::class.java).notify(NOTICE_ID, b.build())
+    }
+
+    private fun stopAction() = Notification.Action.Builder(null, "Nicht mitfahren",
+        PendingIntent.getService(this, 15, Intent(this, RideService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).setAuthenticationRequired(false).build()
+
+    /** Automatik hat gestartet: einmal sichtbar machen (sonst merkt man es auf dem gesperrten Handy nicht).
+     *  Nur kurz stehen lassen - danach sagt die laufende Meldung dasselbe, zwei Meldungen nebeneinander verwirren. */
+    private fun noticeAutoStart(s: RideState) = notice("Aufzeichnung gestartet: ${s.info.train} → ${s.info.to}",
+        "Du bist am Bahnhof ${s.info.from}. GPS läuft, bis du einsteigst – steigst du nicht ein, wird nichts gespeichert.",
+        alert = true, timeoutMs = 45_000L, stopAction())
+
+    /** Zug faellt vor dem Einstieg aus: einmal deutlich melden, mit "Naechsten Zug". */
+    private fun noticeCancelled(s: RideState, next: de.rb64.live.Row?) {
+        val nextAct = next?.let {
+            Notification.Action.Builder(null, "Nächsten Zug ${it.depExpected}", PendingIntent.getService(this, 16,
+                Intent(this, RideService::class.java).setAction(ACTION_NEXT), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .setAuthenticationRequired(false).build()
+        }
+        de.rb64.live.RideLog.add(this, "Zug ${s.info.train} faellt aus" + (next?.let { ", naechster ${it.train} ${it.depExpected}" } ?: ""))
+        notice("${s.info.train} fällt aus", next?.let { "Nächster Zug ${it.depExpected}. Soll die Aufzeichnung auf ihn wechseln?" }
+            ?: "Kein anderer Zug in den Daten. Die Aufzeichnung endet, wenn du gehst.",
+            alert = true, timeoutMs = 20 * 60_000L, *listOfNotNull(nextAct, stopAction()).toTypedArray())
+    }
+
+    /** Ohne Einstieg beendet: kurz sagen, warum, und dass nichts gespeichert wurde. */
+    private fun noticeDiscarded(s: RideState, why: String) = notice("Aufzeichnung beendet: ${s.info.train} → ${s.info.to}",
+        "$why. Nichts gespeichert, kein Standort gesendet.", alert = false, timeoutMs = 10 * 60_000L)
+
+    /** Naechster fahrende Zug derselben Strecke nach dem aufgezeichneten. */
+    private fun nextRow(s: RideState): de.rb64.live.Row? {
+        val snap = de.rb64.live.Repo.load(this) ?: return null
+        val rel = de.rb64.live.Repo.relById(snap, s.info.relId) ?: return null
+        return rel.rows.filter { !it.bus && !it.cancelled && it.depEpoch > s.info.depEpochPlanned && it.train != s.info.train }
+            .minByOrNull { it.depEpoch }
+    }
+
+    /** Auf den naechsten Zug derselben Strecke wechseln (Ausfall vor dem Einstieg). */
+    private fun switchToNext() {
+        val s = RideStore.state.value ?: return
+        if (isDeparted(s)) return
+        val snap = de.rb64.live.Repo.load(this) ?: return
+        val rel = de.rb64.live.Repo.relById(snap, s.info.relId) ?: return
+        val row = nextRow(s) ?: return
+        RideStore.update(this) { it.copy(info = infoFrom(rel, row).copy(id = it.info.id, corrected = it.info.corrected ?: it.info.train,
+            weather = it.info.weather)) }
+        trainChecked = false; cancelAlerted = false
+        getSystemService(NotificationManager::class.java).cancel(NOTICE_ID)
+        de.rb64.live.RideLog.add(this, "Auf naechsten Zug gewechselt: ${s.info.train} => ${row.train}")
     }
 
     private fun notifyOngoing() =
@@ -319,14 +447,29 @@ class RideService : Service() {
         var chip: String? = null
         var countdown: Long? = null
         var badge: de.rb64.live.LiveCard.Badge? = null
+        // vor der Abfahrt: Position live von Mitfahrenden im Zug (frischer als die Daten der DB), deutlich gekennzeichnet
+        val livePos = if (departed || live?.cancelled == true) null
+            else s?.info?.train?.let { de.rb64.live.LiveGps.positions(this)[it] }
         if (!departed) {
             // noch am Bahnsteig: "Zug kommt" statt "Fahrt laeuft"; die Leiste zeigt, wie der Zug auf deinen Bahnhof zufaehrt
             val dep = live?.depExpected ?: s?.info?.depPlanned
-            title = "Warte auf ${s?.info?.train ?: ""} → ${s?.info?.to ?: ""}"
-            body = listOfNotNull("Abfahrt ca. $dep" + (live?.depDelay?.takeIf { it >= 1 }?.let { " (+$it)" } ?: ""),
-                live?.whereText(), live?.platform?.let { "Gleis $it" }).joinToString(" · ")
+            val auto = s != null && isAuto(this, s)
+            val next = if (live?.cancelled == true) s?.let { nextRow(it) } else null
+            title = when {
+                live?.cancelled == true -> "${s?.info?.train ?: ""} fällt aus"
+                auto -> "Aufzeichnung bereit · ${s?.info?.train ?: ""} → ${s?.info?.to ?: ""}"
+                else -> "Wartet auf ${s?.info?.train ?: ""} → ${s?.info?.to ?: ""}"
+            }
+            body = if (live?.cancelled == true)
+                (next?.let { "Nächster Zug ${it.depExpected}" + (if (it.depDelay >= 1) " (+${it.depDelay})" else "") + " – antippen: „Nächsten Zug“" }
+                    ?: "Kein anderer Zug in den Daten.")
+            else listOfNotNull("ab $dep" + (live?.depDelay?.takeIf { it >= 1 }?.let { " (+$it)" } ?: ""),
+                live?.platform?.let { "Gleis $it" },
+                livePos?.let { "Zug live ${de.rb64.live.Notifier.nearName(it.seq) ?: "unterwegs"}" } ?: live?.whereText(),
+                if (auto) "GPS läuft, bis du einsteigst" else null).joinToString(" · ")
+            if (live?.cancelled == true && s != null && !cancelAlerted) { cancelAlerted = true; noticeCancelled(s, next) }
             val toHigher = stops.size >= 2 && L.seqOf(stops.last()) > L.seqOf(stops.first())
-            bar = s?.info?.from?.let { L.approach(it, toHigher, trip?.pos ?: -1.0) }
+            bar = s?.info?.from?.let { L.approach(it, toHigher, livePos?.seq ?: trip?.pos ?: -1.0) }
                 ?: de.rb64.live.LiveCard.Bar(stops, 0.0, stops.lastIndex, null)
             countdown = L.countdown(live?.depEpoch ?: s?.info?.depEpochPlanned ?: 0L)
             badge = live?.platform?.let { de.rb64.live.LiveCard.Badge.Platform(it) }
@@ -359,22 +502,21 @@ class RideService : Service() {
             chip = L.chipFor(delay, arrTo)
         }
         val b = Notification.Builder(this, CH_RIDE)
-            .setSmallIcon(R.drawable.ic_notify)
+            .setSmallIcon(if (livePos != null) R.drawable.ic_notify_live else R.drawable.ic_notify)   // Statusleiste: live
             .setContentTitle(title)
             .setContentText(body)
         if (bar != null) L.apply(this, b, bar, chip, countdown, badge)
-        return b
-            .setOngoing(true)
+        b.setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(PendingIntent.getActivity(this, 4, Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE))
-            .addAction(act("Signal", ACTION_TAG, "signal", 11))
-            .addAction(act("Sehr voll", ACTION_TAG, "voll", 12))
-            .addAction(act(if (departed) "Beenden" else "Nicht mitfahren", ACTION_STOP, null, 13))
-            .build()
+        // Knoepfe je Phase: wartend nur "Nicht mitfahren" (bei Ausfall dazu "Naechsten Zug"), im Zug Markieren + Beenden
+        if (departed) b.addAction(act("Signal", ACTION_TAG, "signal", 11)).addAction(act("Sehr voll", ACTION_TAG, "voll", 12))
+        else if (s != null && liveRow(this, s.info)?.cancelled == true && nextRow(s) != null) b.addAction(act("Nächsten Zug", ACTION_NEXT, null, 14))
+        return b.addAction(act(if (departed) "Fahrt beenden" else "Nicht mitfahren", ACTION_STOP, null, 13)).build()
     }
 
     override fun onDestroy() {
@@ -388,6 +530,18 @@ class RideService : Service() {
         const val ACTION_TAG = "de.rb64.live.RIDE_TAG"
         const val ACTION_STOP = "de.rb64.live.RIDE_STOP"
         const val ACTION_REFRESH = "de.rb64.live.RIDE_REFRESH"
+        const val ACTION_NEXT = "de.rb64.live.RIDE_NEXT"
+        const val NOTICE_ID = 6404
+
+        /** Automatisch gestartet (nicht per "Ich fahre mit")? */
+        fun isAuto(ctx: Context, s: RideState) = de.rb64.live.Repo.prefs(ctx).getString("ride_auto", null) == s.info.id
+
+        /** Ein Name je Phase, gleich in App und Benachrichtigung: wartend (bereit/wartet) oder unterwegs. */
+        fun phaseTitle(ctx: Context, s: RideState): String = when {
+            isDeparted(s) -> "Unterwegs: ${s.info.train} → ${s.info.to}"
+            isAuto(ctx, s) -> "Aufzeichnung bereit: ${s.info.train} → ${s.info.to}"
+            else -> "Wartet auf ${s.info.train} → ${s.info.to}"
+        }
 
         /**
          * Gemessene Abfahrt am Start mit den Zuegen der Strecke vergleichen. Passt ein anderer Zug klar besser
@@ -396,7 +550,7 @@ class RideService : Service() {
         fun correctTrain(ctx: Context, s: RideState): RideState {
             val dep = Analyzer.departures(Analyzer.events(s.points))[s.info.from] ?: return s
             val rel = de.rb64.live.Repo.load(ctx)?.let { de.rb64.live.Repo.relById(it, s.info.relId) } ?: return s
-            val cands = rel.rows.filter { !it.bus && it.depEpoch > 0 }
+            val cands = rel.rows.filter { !it.bus && !it.cancelled && it.depEpoch > 0 }
             val best = cands.minByOrNull { kotlin.math.abs(it.depEpoch - dep) } ?: return s
             if (best.train == s.info.train) return s
             val dBest = kotlin.math.abs(best.depEpoch - dep)
@@ -427,10 +581,16 @@ class RideService : Service() {
          */
         fun boarded(ctx: Context, s: RideState): Boolean {
             val stops = s.info.stops
-            val atOther = s.events.any { it.station != null && it.station != s.info.from && it.station in stops }
+            // nur echter Fortschritt in Fahrtrichtung zaehlt - am Ziel stehen oder in die Gegenrichtung fahren nicht
+            // (sonst gilt "Burgsteinfurt -> Muenster" gewaehlt und in Muenster am Bahnsteig schon als eingestiegen)
+            val prog = s.points.filter { it.acc <= 100f }.mapNotNull { p -> de.rb64.live.LiveGps.seqAt(p.lat, p.lon)?.let { progress(s, it) } }
+            val low = prog.minOrNull() ?: 0.0
+            val atOther = s.events.any { e -> e.station != null && e.station != s.info.from && e.station in stops &&
+                de.rb64.live.LiveCard.seqOf(e.station).let { q -> q > 0 && progress(s, q.toDouble()) > low + 0.5 } }
             val span = kotlin.math.abs(de.rb64.live.LiveCard.seqOf(s.info.to) - de.rb64.live.LiveCard.seqOf(s.info.from))
             val need = minOf(2.0, span - 0.2)
-            val far = need > 0 && s.points.any { p -> de.rb64.live.LiveGps.seqAt(p.lat, p.lon)?.let { progress(s, it) >= need } == true }
+            var runMin = Double.MAX_VALUE
+            val far = need > 0 && prog.any { q -> runMin = minOf(runMin, q); q - runMin >= need }
             val dep = Analyzer.departures(s.events)[s.info.from]
             val expected = liveRow(ctx, s.info)?.depEpoch ?: s.info.depEpochPlanned
             val timeOk = dep == null || expected <= 0 || dep in (expected - 5 * 60_000L)..(expected + 30 * 60_000L)
@@ -444,23 +604,67 @@ class RideService : Service() {
          */
         fun correctDirection(ctx: Context, s: RideState): RideState {
             if (s.info.stops.size < 2) return s
-            val seqs = s.points.mapNotNull { de.rb64.live.LiveGps.seqAt(it.lat, it.lon) }
+            val dep = Analyzer.departures(s.events).minByOrNull { it.value } ?: return s
+            // nur genaue Punkte ab kurz vor der ersten gemessenen Abfahrt (kein grober erster Fix, kein Weg zum Bahnhof)
+            val seqs = s.points.filter { it.acc <= 60f && it.t >= dep.value - 60_000L }.mapNotNull { de.rb64.live.LiveGps.seqAt(it.lat, it.lon) }
             if (seqs.size < 10) return s
             if (progress(s, seqs.last()) - progress(s, seqs.first()) > -0.8) return s
-            val dep = Analyzer.departures(s.events).minByOrNull { it.value } ?: return s
             val a = de.rb64.live.LiveCard.seqOf(dep.key)
             if (a <= 0) return s
             val toHigher = seqs.last() > seqs.first()
             val snap = de.rb64.live.Repo.load(ctx) ?: return s
-            val favs = de.rb64.live.Repo.favs(ctx).flatMap { listOf(it.a to it.b, it.b to it.a) }
-            val target = favs.firstOrNull { (x, y) -> x == a && (y > x) == toHigher }?.second
-                ?: (if (toHigher) Stations.all.size else 1)
+            // eigene Strecke in Fahrtrichtung: ab dem Abfahrtsbahnhof, sonst eine, auf der er liegt (Abfahrt in Zentrum
+            // Nord gemessen, Strecke Muenster -> Burgsteinfurt); sonst bis zum Linienende
+            val dirs = de.rb64.live.Repo.favs(ctx).flatMap { listOf(it.a to it.b, it.b to it.a) }.filter { (x, y) -> (y > x) == toHigher }
+            fun on(x: Int, y: Int) = if (toHigher) a in x until y else a in (y + 1)..x
+            // zuerst die Rueckrichtung der gewaehlten Fahrt (meist ist genau die gemeint), dann eigene Strecken
+            val back = de.rb64.live.LiveCard.seqOf(s.info.to) to de.rb64.live.LiveCard.seqOf(s.info.from)
+            val fav = back.takeIf { (x, y) -> x > 0 && y > 0 && (y > x) == toHigher && on(x, y) }
+                ?: dirs.firstOrNull { it.first == a }
+                ?: dirs.filter { (x, y) -> on(x, y) }.maxByOrNull { (x, y) -> kotlin.math.abs(y - x) }
+            val target = fav?.second ?: (if (toHigher) Stations.all.size else 1)
             if (target == a) return s
             val rel = runCatching { snap.rel(a, target) }.getOrNull() ?: return s
-            val best = rel.rows.filter { !it.bus && it.depEpoch > 0 }.minByOrNull { kotlin.math.abs(it.depEpoch - dep.value) } ?: return s
+            val best = rel.rows.filter { !it.bus && !it.cancelled && it.depEpoch > 0 }.minByOrNull { kotlin.math.abs(it.depEpoch - dep.value) } ?: return s
             if (kotlin.math.abs(best.depEpoch - dep.value) > 10 * 60_000L) return s
-            return s.copy(info = infoFrom(rel, best).copy(id = s.info.id, corrected = s.info.corrected ?: s.info.train,
-                weather = s.info.weather))
+            // Aufzeichnung begann schon am Anfang dieser Strecke (nur die Abfahrt dort nicht erkannt, z. B. Start im
+            // anfahrenden Zug in Muenster Hbf): dieselbe Fahrt ab dort
+            val x = fav?.first
+            val fromRel = if (x != null && x != a && kotlin.math.abs(seqs.first() - x) < 0.25)
+                runCatching { snap.rel(x, target) }.getOrNull() else null
+            val fromRow = fromRel?.rows?.firstOrNull { it.train == best.train && !it.bus }
+            val info = if (fromRel != null && fromRow != null) infoFrom(fromRel, fromRow) else infoFrom(rel, best)
+            return s.copy(info = info.copy(id = s.info.id, corrected = s.info.corrected ?: s.info.train, weather = s.info.weather))
+        }
+
+        /**
+         * Aufzeichnung startet am gewaehlten Ziel und weit weg vom Start (genauer Standort, noch nichts abgefahren):
+         * dann ist die Gegenrichtung gemeint - der naechste Zug von hier zurueck (hoechstens 45 min hin). Sonst unveraendert.
+         */
+        fun correctAtStart(ctx: Context, s: RideState): RideState {
+            if (s.events.any { it.dep != null }) return s
+            if ((Analyzer.speedKmh(s.points) ?: 0) >= 18) return s     // faehrt schon: correctDirection uebernimmt
+            val p = s.points.lastOrNull { it.acc in 0f..60f } ?: return s
+            val to = Stations.byName(s.info.to) ?: return s
+            val from = Stations.byName(s.info.from) ?: return s
+            if (to.distanceTo(p.lat, p.lon) > maxOf(to.fenceM, 150f) + 100f) return s
+            if (from.distanceTo(p.lat, p.lon) < 2000f) return s
+            val a = de.rb64.live.LiveCard.seqOf(s.info.to); val b = de.rb64.live.LiveCard.seqOf(s.info.from)
+            if (a <= 0 || b <= 0) return s
+            val snap = de.rb64.live.Repo.load(ctx) ?: return s
+            val rel = runCatching { snap.rel(a, b) }.getOrNull() ?: return s
+            val now = System.currentTimeMillis()
+            val row = rel.rows.filter { !it.bus && !it.cancelled && it.depEpoch >= now - 3 * 60_000L }.minByOrNull { it.depEpoch } ?: return s
+            if (row.depEpoch > now + 45 * 60_000L) return s
+            return s.copy(info = infoFrom(rel, row).copy(id = s.info.id, corrected = s.info.corrected ?: s.info.train, weather = s.info.weather))
+        }
+
+        /** Wie eine Zugfahrt: mindestens 1,5 Halteabstaende die Strecke entlang und dabei >= 40 km/h (genaue Punkte). */
+        fun looksLikeTrainRide(s: RideState): Boolean {
+            val good = s.points.filter { it.acc <= 60f }
+            val q = good.mapNotNull { de.rb64.live.LiveGps.seqAt(it.lat, it.lon) }
+            if (q.size < 10) return false
+            return (q.max() - q.min()) >= 1.5 && (Analyzer.maxKmh(good) ?: 0) >= 40
         }
 
         /** Abfahrt am Einstieg gemessen und zur Zugzeit passend (5 min davor bis 30 min danach)? */

@@ -150,9 +150,9 @@ private fun ColumnScope.PageWelcome() {
             style = Ts.small, color = Rb.c.muted)
         Spacer(Modifier.height(Dim.s8))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            StationPicker(null, fav.a, exclude = fav.b) { save(fav.copy(a = it)) }
+            StationPicker(null, fav.a, exclude = fav.b, modifier = Modifier.weight(1f, fill = false)) { save(fav.copy(a = it)) }
             Text("  ↔  ", style = Ts.text, color = Rb.c.muted)
-            StationPicker(null, fav.b, exclude = fav.a) { save(fav.copy(b = it)) }
+            StationPicker(null, fav.b, exclude = fav.a, modifier = Modifier.weight(1f, fill = false)) { save(fav.copy(b = it)) }
         }
     }
 }
@@ -201,10 +201,12 @@ private fun ColumnScope.PageRide() {
     Head(RbIcons.pin, "Dein Zug", "Tippe auf einen Zug für alle Halte, Gründe und Gleise. Dort kannst du ihn anheften oder mitfahren.")
     Bullet(RbIcons.pin, "Anheften", "Der Zug steht oben als „Dein Zug“ und auf dem Sperrbildschirm. Ändert sich die Abfahrt um mehr als ein paar Minuten, kommt eine Meldung (einstellbar).")
     Bullet(RbIcons.play, "Ich fahre mit", "Ein Knopf – in der App oder in der Meldung deines angehefteten Zugs. Startet eine Aufzeichnung per GPS: " +
-        "bis der Zug kommt „Warte auf …“, danach nächster Halt, Ankunft und Geschwindigkeit. Hast du in den Einstellungen " +
+        "bis der Zug abfährt „Wartet auf …“, danach nächster Halt, Ankunft und Geschwindigkeit. Hast du in den Einstellungen " +
         "„Live-Position teilen“ an, teilt jede Fahrt automatisch mit – dafür siehst du andere Mitfahrer live.")
-    Bullet(RbIcons.signal, "Unterwegs melden", "Funkloch oder voller Zug? Mit einem Tipp in der Meldung festhalten. Deine Fahrten helfen, die Prognose zu verbessern.")
-    Bullet(RbIcons.rides, "Automatisch", "Stehst du an deinem Bahnhof, fragt die App, ob du mitfährst – „Los“ geht direkt vom Sperrbildschirm.")
+    Bullet(RbIcons.signal, "Unterwegs melden", "Steht der Zug vor einem Signal oder ist er sehr voll? Sobald er fährt, hältst du das mit einem Tipp " +
+        "in der Meldung fest. Deine Fahrten helfen, die Prognose zu verbessern.")
+    Bullet(RbIcons.rides, "Automatisch", "Stehst du an deinem Bahnhof, fragt die App, ob du mitfährst – „Los“ geht direkt vom Sperrbildschirm. " +
+        "Auf Wunsch startet sie die Aufzeichnung für deinen angehefteten Zug auch von selbst.")
     Bullet(RbIcons.trend, "Fahrkarte und Rückblick", "Nach jeder Fahrt gibt es eine Fahrkarte zum Sammeln, unter „Fahrten“ dein Stempelheft. " +
         "Fährst du in einem Monat mindestens 8-mal mit, kommt am 1. dein Monatsrückblick.")
 }
@@ -236,7 +238,11 @@ private fun ColumnScope.PagePrivacy() {
         "Fahrkarte, Stempelheft und Rückblick entstehen auf deinem Handy. Teilst du eine Karte als Bild, siehst du vorher genau, was drauf ist – " +
             "Uhrzeiten, Datum, Zug und Platz nur, wenn du sie einschaltest.")
     Bullet(RbIcons.location, "Standort am Bahnhof wird nicht gespeichert",
-        "Für den Mitfahr-Vorschlag meldet Android der App nur „du bist am Bahnhof X“. Der Standort wird dabei weder gespeichert noch gesendet.")
+        "Für den Mitfahr-Vorschlag meldet Android der App nur „du bist am Bahnhof X“. Dieser Standort wird weder gespeichert noch gesendet – " +
+            "GPS nutzt erst die Aufzeichnung selbst.")
+    Bullet(RbIcons.warning, "Fehlerberichte nur, wenn du sie schickst",
+        "Stürzt die App ab, fragt sie beim nächsten Öffnen, ob du einen Bericht senden möchtest: Fehlerdetails, App-Version, Handy-Modell " +
+            "und die letzten Ereignisse der Aufzeichnung – ohne Standort, anonym wie Feedback.")
     Bullet(RbIcons.lock, "Wo die Daten liegen",
         "Übertragung und Push über Google Firebase, Auswertung auf einem Server der FH Münster. Zugdaten stammen von DB und NS.")
 }
@@ -285,11 +291,11 @@ private fun ColumnScope.PageFeatures() {
 
     FeatureCard(
         title = "Meldungen bei Verspätung",
-        text = "Nur für deine Strecken in ihren Zeitfenstern und nur, wenn sich etwas ändert: Verspätung, Ausfall, Gleiswechsel. Während einer Fahrt ist Ruhe.",
+        text = "Nur für deine Strecken in ihren Zeitfenstern und nur, wenn sich etwas ändert: Verspätung, Ausfall, Gleiswechsel. Sitzt du im Zug, ist Ruhe.",
         permission = "Android fragt nach „Benachrichtigungen“.",
         on = nOn,
         preview = {
-            NotifPreview("Häger → Münster Hbf: 07:45 statt 07:33 (+12)", "Wartet in Altenberge auf den verspäteten Gegenzug", null)
+            NotifPreview("07:33 Häger → Münster Hbf: +12 min", "Abfahrt ca. 07:45 · Wartet in Altenberge auf den verspäteten Gegenzug", null)
         },
         extra = if (nOn) ({
             Spacer(Modifier.height(Dim.s12))
@@ -306,10 +312,11 @@ private fun ColumnScope.PageFeatures() {
 
     FeatureCard(
         title = "Mitfahren am Bahnhof vorschlagen",
-        text = "Stehst du an einem Bahnhof deiner Strecken, schlägt die App den passenden Zug vor – ist einer angeheftet, genau diesen. „Los“ startet die Aufzeichnung direkt vom Sperrbildschirm.",
+        text = "Stehst du an einem Bahnhof deiner Strecken, schlägt die App den passenden Zug vor – ist einer angeheftet, genau diesen. „Los“ startet die Aufzeichnung direkt vom Sperrbildschirm. " +
+            "In den Einstellungen kannst du sie für deinen angehefteten Zug auch automatisch starten lassen.",
         permission = "Android fragt zweimal nach dem Standort: zuerst „Bei Nutzung der App“, danach „Immer zulassen“. Nur so merkt das Handy, dass du am Bahnhof bist.",
         on = fOn,
-        preview = { NotifPreview("Dein Zug: 07:45 → Münster Hbf (+12) · Gleis 2", "Mitfahren und Fahrt aufzeichnen?", "▶ Los, ich fahre mit") },
+        preview = { NotifPreview("Dein Zug 07:45 (+12) → Münster Hbf · Gleis 2", "Mitfahren und Fahrt aufzeichnen?", "▶ Los, ich fahre mit") },
     ) {
         when {
             !granted(ctx, Manifest.permission.ACCESS_FINE_LOCATION) -> askFine.launch(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -325,7 +332,7 @@ private fun ColumnScope.PageFeatures() {
         title = "Live-Position teilen",
         text = "Während du mitfährst, siehst du die Züge anderer Mitfahrer live auf der Strecke – wenn du selbst teilst. " +
             "Gesendet wird nur, wo auf der Strecke dein Zug ist, ohne Koordinaten und anonym.",
-        permission = "Keine weitere Berechtigung. Gilt nur während „Ich fahre mit“, jederzeit in den Einstellungen abschaltbar.",
+        permission = "Keine weitere Berechtigung. Gilt nur während einer Aufzeichnung, jederzeit in den Einstellungen abschaltbar.",
         on = liveOn,
         preview = null,
     ) { LiveGps.setEnabled(ctx, true); liveOn = true }

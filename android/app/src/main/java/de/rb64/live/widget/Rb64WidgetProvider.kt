@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.view.View
 import android.widget.RemoteViews
@@ -15,11 +16,16 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import de.rb64.live.MainActivity
 import de.rb64.live.R
+import de.rb64.live.Rel
 import de.rb64.live.RenderWorker
 import de.rb64.live.Repo
 import de.rb64.live.Row
 import de.rb64.live.histShort
+import de.rb64.live.plusMin
+import de.rb64.live.ride.RideService
+import de.rb64.live.ride.RideStore
 import de.rb64.live.sourceText
+import de.rb64.live.splitDelay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -98,15 +104,51 @@ class Rb64WidgetProvider : AppWidgetProvider() {
 
         /* Regeln v2: Pille nur bei Abweichung (ab +3 oder Ausfall), nur dann ist die Zeit farbig;
          * veraltete Daten (ab 15 min) ohne Statusfarben. */
-        private data class Status(val text: String, val fg: Int, val bg: Int)
+        private data class Status(val text: CharSequence, val fg: Int, val bg: Int)
 
-        private fun status(r: Row, stale: Boolean): Status? = when {
+        /** "+6 › +15": Abfahrt › Ankunft; die kleinere Verspaetung tritt grau zurueck. */
+        private fun splitText(ctx: Context, r: Row): CharSequence {
+            val dep = plusMin(r.depDelay)
+            return SpannableString("$dep › ${plusMin(r.arrDelay)}").apply {
+                val arrWorse = r.arrDelay >= r.depDelay
+                setSpan(ForegroundColorSpan(ctx.getColor(R.color.widget_muted)), if (arrWorse) 0 else dep.length,
+                    if (arrWorse) dep.length + 2 else length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+
+        /** Abfahrt und, wenn sie deutlich abweicht, auch die Ankunft. */
+        private fun statusBoth(ctx: Context, r: Row, stale: Boolean): Status? =
+            if (!r.splitDelay()) status(r, stale)
+            else status(r, stale, maxOf(r.depDelay, r.arrDelay))?.copy(text = splitText(ctx, r))
+
+        /** Dein Zug fuer die Karte oben. [onBoard] = abgefahren: dann zaehlt die Ankunft in [to], nicht mehr die Abfahrt. */
+        internal data class Mine(val row: Row, val from: String, val to: String, val onBoard: Boolean)
+
+        /**
+         * Zug, mit dem du gerade faehrst: der aufgezeichnete (auch wenn das Widget gerade eine andere Strecke zeigt),
+         * sonst der angeheftete dieser Strecke, bis er ankommt. null = der naechste Zug gehoert nach oben.
+         */
+        internal fun mine(ctx: Context, rel: Rel?, now: Long = System.currentTimeMillis()): Mine? {
+            RideStore.init(ctx)
+            RideStore.state.value?.let { s ->
+                RideService.liveRow(ctx, s.info)?.let { return Mine(it, s.info.from, s.info.to, !it.cancelled && RideService.isDeparted(s)) }
+            }
+            val pin = Repo.pinnedTrain(ctx) ?: return null
+            val r = rel?.rows?.firstOrNull { it.train == pin } ?: return null
+            return when {
+                r.depEpoch >= now - 60_000 -> Mine(r, rel.from, rel.to, false)
+                !r.cancelled && now < r.arrEpoch + 60_000 -> Mine(r, rel.from, rel.to, true)
+                else -> null
+            }
+        }
+
+        private fun status(r: Row, stale: Boolean, delay: Int = r.depDelay): Status? = when {
             r.cancelled -> if (stale) Status("fällt aus", R.color.widget_muted, R.drawable.pill_neutral)
                 else Status("fällt aus", R.color.status_bad, R.drawable.pill_bad)
             r.bus -> Status("Ersatzbus", R.color.widget_muted, R.drawable.pill_neutral)
-            r.depDelay >= 3 && stale -> Status("+${r.depDelay}", R.color.widget_muted, R.drawable.pill_neutral)
-            r.depDelay >= 6 -> Status("+${r.depDelay}", R.color.status_bad, R.drawable.pill_bad)
-            r.depDelay >= 3 -> Status("+${r.depDelay}", R.color.status_warn, R.drawable.pill_warn)
+            delay >= 3 && stale -> Status("+$delay", R.color.widget_muted, R.drawable.pill_neutral)
+            delay >= 6 -> Status("+$delay", R.color.status_bad, R.drawable.pill_bad)
+            delay >= 3 -> Status("+$delay", R.color.status_warn, R.drawable.pill_warn)
             else -> null
         }
 
@@ -160,30 +202,44 @@ class Rb64WidgetProvider : AppWidgetProvider() {
             })
             val footerColor = ctx.getColor(if (age > 5 * 60_000) R.color.status_warn else R.color.widget_muted)
             v.setTextColor(R.id.updated, footerColor)
+            // TalkBack: die ganze Zeile ist ein Knopf
+            v.setContentDescription(R.id.footer, "Aktualisieren. " + (snap?.let { "Stand " + HM.format(Date(it.fresh)) } ?: "Noch keine Daten"))
             v.setInt(R.id.footer_icon, "setColorFilter", footerColor)
 
             val showPast = Repo.showPast(ctx)
-            val past = rel?.let { Repo.pastRows(it) }.orEmpty()
+            val mine = mine(ctx, rel)
+            val past = rel?.let { Repo.pastRows(it) }.orEmpty().filter { it.train != mine?.row?.train }   // steht schon oben
             val upcoming = rel?.let { Repo.visibleRows(it, false) }.orEmpty()
             v.setViewVisibility(R.id.past_toggle, if (past.isNotEmpty()) View.VISIBLE else View.GONE)
+            // der Knopf ist zugleich der Abstand zwischen Karte und Liste; nur ohne ihn braucht die Liste einen eigenen
+            v.setViewLayoutMargin(R.id.list_box, RemoteViews.MARGIN_TOP, if (past.isNotEmpty()) 0f else 8f,
+                android.util.TypedValue.COMPLEX_UNIT_DIP)
             v.setTextViewText(R.id.past_toggle,
-                if (showPast) "Frühere Züge ausblenden" else "${past.size} ${if (past.size == 1) "früherer Zug" else "frühere Züge"} zeigen")
+                if (showPast) "Frühere Züge ausblenden" else "${past.size} ${if (past.size == 1) "früheren Zug" else "frühere Züge"} zeigen")
 
-            // Naechster Zug (bzw. angehefteter "dein Zug")
-            val pin = Repo.pinnedTrain(ctx)
-            val hero = upcoming.firstOrNull { it.train == pin } ?: upcoming.firstOrNull()
+            // Dein Zug (unterwegs oder angeheftet), sonst der naechste
+            val hero = mine?.row ?: upcoming.firstOrNull()
+            val onBoard = mine?.onBoard == true
             v.setViewVisibility(R.id.hero, if (hero != null) View.VISIBLE else View.GONE)
             if (hero != null) {
                 v.setOnClickPendingIntent(R.id.hero, openTrain(ctx, hero.train, hero.depPlanned))
-                v.setTextViewText(R.id.hero_time, if (hero.cancelled) strike(hero.depPlanned) else hero.depExpected)
-                v.setTextColor(R.id.hero_time, ctx.getColor(if (hero.cancelled) R.color.widget_muted else delayColor(hero.depDelay, stale)))
-                v.setViewVisibility(R.id.hero_plan, if (!hero.cancelled && hero.depDelay >= 1) View.VISIBLE else View.GONE)
-                v.setTextViewText(R.id.hero_plan, "Plan ${hero.depPlanned}")
-                setPill(ctx, v, R.id.hero_pill, status(hero, stale))
-                v.setTextViewText(R.id.hero_sub, if (hero.cancelled) "Nächste Möglichkeit: " +
-                    (upcoming.getOrNull(1)?.depExpected ?: "–")
-                    else "→ ${hero.arrExpected}" + (if (hero.train == pin) " · dein Zug" else "") + (hero.arrPlatform?.let { " · an Gl. $it" } ?: "") +
-                        (hero.histShort()?.takeIf { vis.history }?.let { " · $it" } ?: ""))
+                // im Zug: gross die Ankunft am Ziel mit ihrer Verspaetung, vorher die Abfahrt
+                val delay = if (onBoard) hero.arrDelay else hero.depDelay
+                v.setTextViewText(R.id.hero_time, if (hero.cancelled) strike(hero.depPlanned)
+                    else if (onBoard) hero.arrExpected else hero.depExpected)
+                v.setTextColor(R.id.hero_time, ctx.getColor(if (hero.cancelled) R.color.widget_muted else delayColor(delay, stale)))
+                v.setViewVisibility(R.id.hero_plan, if (!hero.cancelled && delay >= 1) View.VISIBLE else View.GONE)
+                v.setTextViewText(R.id.hero_plan, "Plan ${if (onBoard) hero.arrPlanned else hero.depPlanned}")
+                setPill(ctx, v, R.id.hero_pill, if (onBoard) status(hero, stale, delay) else statusBoth(ctx, hero, stale))
+                v.setTextViewText(R.id.hero_sub, when {
+                    hero.cancelled -> "Nächste Möglichkeit: " +
+                        (upcoming.firstOrNull { it.train != hero.train && !it.cancelled }?.depExpected ?: "–")
+                    onBoard -> "Dein Zug · an ${mine?.to}" + (hero.arrPlatform?.let { ", Gl. $it" } ?: "")
+                    // Widget zeigt gerade eine andere Strecke als die deiner Fahrt: dazusagen, wohin dein Zug faehrt
+                    mine != null && (mine.from != rel?.from || mine.to != rel.to) -> "Dein Zug · ${mine.from} → ${mine.to}"
+                    else -> "→ ${hero.arrExpected}" + (if (mine != null) " · dein Zug" else "") + (hero.arrPlatform?.let { " · an Gl. $it" } ?: "") +
+                        (hero.histShort()?.takeIf { vis.history && mine == null }?.let { " · $it" } ?: "")
+                })
                 val why = hero.reason?.takeIf { !hero.cancelled }?.let { r ->
                     (if (hero.ownForecast) "Vermutlich: " else "") + r.replaceFirstChar { it.uppercase() } +
                         (hero.sourceText()?.takeIf { vis.source }?.let { " · $it" } ?: "")
@@ -192,7 +248,7 @@ class Rb64WidgetProvider : AppWidgetProvider() {
                 if (why != null) v.setTextViewText(R.id.hero_reason, why)
             }
 
-            val rows = (if (showPast) past else emptyList()) + upcoming.filter { it !== hero }
+            val rows = (if (showPast) past else emptyList()) + upcoming.filter { it.train != hero?.train }
             if (rows.isEmpty()) {
                 v.setViewVisibility(R.id.list, View.GONE)
                 v.setViewVisibility(R.id.empty, View.VISIBLE)
@@ -220,16 +276,18 @@ class Rb64WidgetProvider : AppWidgetProvider() {
             if (r.cancelled) {
                 v.setTextViewText(R.id.dep, strike(r.depPlanned)); v.setTextColor(R.id.dep, ctx.getColor(R.color.widget_muted))
                 v.setViewVisibility(R.id.dep_plan, View.GONE)
-                v.setTextViewText(R.id.arr, "abgefahren")
+                v.setTextViewText(R.id.arr, strike("→ ${r.arrPlanned}"))
                 v.setTextViewText(R.id.delay, "fiel aus"); v.setTextColor(R.id.delay, ctx.getColor(R.color.status_bad))
             } else {
                 v.setTextViewText(R.id.dep, r.depExpected)
                 v.setTextColor(R.id.dep, ctx.getColor(delayColor(r.depDelay, stale)))
                 v.setViewVisibility(R.id.dep_plan, if (r.depDelay >= 1) View.VISIBLE else View.GONE)
                 v.setTextViewText(R.id.dep_plan, "Plan ${r.depPlanned}")
-                v.setTextViewText(R.id.arr, "→ ${r.arrExpected} · abgefahren")
-                v.setTextViewText(R.id.delay, if (r.depDelay >= 1) "+${r.depDelay}" else "pünktlich")
-                v.setTextColor(R.id.delay, ctx.getColor(if (r.depDelay >= 3) delayColor(r.depDelay, stale) else R.color.widget_muted))
+                v.setTextViewText(R.id.arr, "→ ${r.arrExpected}")
+                val split = r.splitDelay()
+                val worst = if (split) maxOf(r.depDelay, r.arrDelay) else r.depDelay
+                v.setTextViewText(R.id.delay, if (split) splitText(ctx, r) else if (r.depDelay >= 1) "+${r.depDelay}" else "pünktlich")
+                v.setTextColor(R.id.delay, ctx.getColor(if (worst >= 3) delayColor(worst, stale) else R.color.widget_muted))
             }
             v.setOnClickFillInIntent(R.id.row, Intent().putExtra("train", r.train).putExtra("dep", r.depPlanned))
             return v
@@ -238,29 +296,27 @@ class Rb64WidgetProvider : AppWidgetProvider() {
         private fun row(ctx: Context, r: Row, stale: Boolean): RemoteViews {
             val v = RemoteViews(ctx.packageName, R.layout.widget_row)
             val muted = ctx.getColor(R.color.widget_muted)
-            val past = false
             when {
                 r.cancelled -> {
                     v.setTextViewText(R.id.dep, strike(r.depPlanned)); v.setTextColor(R.id.dep, muted)
                     v.setTextViewText(R.id.arr, strike("→ ${r.arrPlanned}"))
-                    v.setViewVisibility(R.id.dep_plan, View.GONE)
                 }
                 else -> {
                     v.setTextViewText(R.id.dep, r.depExpected)
                     v.setTextColor(R.id.dep, ctx.getColor(delayColor(r.depDelay, stale)))
-                    v.setViewVisibility(R.id.dep_plan, if (r.depDelay >= 1) View.VISIBLE else View.GONE)
-                    v.setTextViewText(R.id.dep_plan, "Plan ${r.depPlanned}")
                     v.setTextViewText(R.id.arr, "→ ${r.arrExpected}")
                 }
             }
-            val st = if (past) null else status(r, stale)
+            val st = statusBoth(ctx, r, stale)
             setPill(ctx, v, R.id.pill, st)
-            val info = if (past || st != null || !Repo.visuals(ctx).history) null else r.histShort()
+            val info = if (st != null || !Repo.visuals(ctx).history) null else r.histShort()
             v.setViewVisibility(R.id.info, if (info != null) View.VISIBLE else View.GONE)
             if (info != null) v.setTextViewText(R.id.info, info)
-            val why = r.reason?.takeIf { !past && !r.cancelled && st != null }?.replaceFirstChar { it.uppercase() }
-            v.setViewVisibility(R.id.reason, if (why != null) View.VISIBLE else View.GONE)
-            if (why != null) v.setTextViewText(R.id.reason, why)
+            // Planzeit in der zweiten Zeile: oben passt neben der Pille im schmalen Widget nur Abfahrt und Ankunft
+            val why = listOfNotNull("Plan ${r.depPlanned}".takeIf { !r.cancelled && r.depDelay >= 1 },
+                r.reason?.takeIf { !r.cancelled && st != null }?.replaceFirstChar { it.uppercase() }).joinToString(" · ")
+            v.setViewVisibility(R.id.reason, if (why.isNotEmpty()) View.VISIBLE else View.GONE)
+            v.setTextViewText(R.id.reason, why)
             v.setOnClickFillInIntent(R.id.row, Intent().putExtra("train", r.train).putExtra("dep", r.depPlanned))
             return v
         }

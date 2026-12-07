@@ -244,11 +244,21 @@ private fun Big(value: Int, unit: String = "", i: Int = 1, rewind: Int = 0) {
     Enter(i) {
         // lange Einheiten ("Stempel") kleiner darunter - in 112 sp braechen sie mitten im Wort um
         val long = unit.trim().length > 3
+        // Schrift so weit verkleinern, dass der Endwert samt Einheit in eine Zeile passt ("123 km", grosse Systemschrift)
+        val tm = androidx.compose.ui.text.rememberTextMeasurer()
+        androidx.compose.foundation.layout.BoxWithConstraints {
+            val base = TextStyle(fontSize = 112.sp, fontWeight = FontWeight.Black, letterSpacing = (-4).sp, lineHeight = 116.sp)
+            val maxW = constraints.maxWidth
+            val k = remember(value, unit, maxW) {
+                val w = tm.measure("$value${if (long) "" else unit}", base, softWrap = false, maxLines = 1).size.width
+                if (w <= 0 || w <= maxW) 1f else (maxW.toFloat() / w).coerceAtLeast(0.4f)
+            }
         Column {
-            Text("${shown.value.toInt()}${if (long) "" else unit}", style = TextStyle(fontSize = 112.sp, fontWeight = FontWeight.Black,
-                color = WHITE, letterSpacing = (-4).sp, lineHeight = 116.sp), maxLines = 1,
+            Text("${shown.value.toInt()}${if (long) "" else unit}", style = base.copy(color = WHITE, fontSize = base.fontSize * k,
+                letterSpacing = base.letterSpacing * k, lineHeight = base.lineHeight * k), maxLines = 1, softWrap = false,
                 modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) })
             if (long) Text(unit.trim(), style = TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Black, color = WHITE, lineHeight = 44.sp))
+        }
         }
     }
 }

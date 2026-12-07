@@ -330,6 +330,9 @@ object RideStore {
 
     private fun save(ctx: Context, s: RideState) = runCatching { writeSafe(file(ctx), toJson(s).toString()) }
 
+    /** Sofort auf die Platte (z. B. im Absturz-Handler): laufende Fahrt geht so hoechstens um Sekunden verloren. */
+    fun saveNow(ctx: Context) { _state.value?.let { save(ctx, it) } }
+
     // ---------------------------------------------------------------- JSON
     fun toJson(s: RideState): JSONObject = JSONObject().apply {
         val i = s.info

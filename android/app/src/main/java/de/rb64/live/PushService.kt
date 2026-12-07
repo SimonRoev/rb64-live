@@ -11,6 +11,10 @@ class PushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         if (message.data["type"] == "live") {          // Live-Positionen von Mitfahrern (nur an Teilende)
             LiveGps.onPush(applicationContext, message.data["l"])
+            // angehefteter Zug: Sperrbildschirm/Statusleiste mit der Live-Position neu zeichnen (sonst erst beim naechsten Datenpaket)
+            if (Repo.pinnedTrain(applicationContext) != null) Notifier.onPinned(applicationContext, Repo.load(applicationContext))
+            // laufende Aufzeichnung (wartet noch auf den Zug): ihre Meldung zeigt die Live-Position ebenfalls
+            de.rb64.live.ride.RideService.refresh(applicationContext)
             return
         }
         if (message.data["type"] == "msg") {          // Rundruf bzw. Hinweis von der VM
@@ -33,6 +37,8 @@ class PushService : FirebaseMessagingService() {
         runCatching { PCheckStore.record(applicationContext, snap) }   // Prognose-Check: Verlauf mitschreiben
         Notifier.onPayload(applicationContext, snap)
         Notifier.onPinned(applicationContext, snap)
+        // angehefteter Zug faehrt gleich: bist du am Bahnhof? (zweiter Weg zum Autostart, falls der Geofence schweigt)
+        runCatching { de.rb64.live.ride.Fences.checkPinned(applicationContext, snap) }
         de.rb64.live.ride.RideService.refresh(applicationContext)
         // am 1. des Monats einmal: "Dein Oktober ist da" (kostet nichts, wenn nicht faellig)
         runCatching { de.rb64.live.ride.MonthReviews.notifyIfDue(applicationContext) }

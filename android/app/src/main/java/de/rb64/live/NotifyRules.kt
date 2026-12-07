@@ -187,9 +187,9 @@ fun RulesEditor(enabled: Boolean, compact: Boolean = false) {
                     Spacer(Modifier.height(Dim.s8))
                     if (!r.isTrain) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            StationPicker(null, r.from, exclude = r.to) { set(r.copy(from = it)) }
+                            StationPicker(null, r.from, exclude = r.to, modifier = Modifier.weight(1f, fill = false)) { set(r.copy(from = it)) }
                             Text("  →  ", style = Ts.text, color = Rb.c.muted)
-                            StationPicker(null, r.to, exclude = r.from) { set(r.copy(to = it)) }
+                            StationPicker(null, r.to, exclude = r.from, modifier = Modifier.weight(1f, fill = false)) { set(r.copy(to = it)) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(Dim.s8)) {
                             TimeChip("von", r.window.from, enabled) { pickTime(ctx, r.window.from, "Benachrichtigen ab") { v ->

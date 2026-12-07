@@ -148,12 +148,31 @@ object Notifier {
     }
 
     /** [atStation] = gerade am Bahnhof dieses Zugs angekommen (Geofence): einmal hervorheben, "Los" sofort zeigen. */
+    /** "bei Nordwalde" am Halt, sonst "vor Nordwalde" (naechster Halt in Fahrtrichtung unbekannt: naechstgelegener). */
+    fun nearName(seq: Double): String? {
+        val i = kotlin.math.round(seq).toInt()
+        val name = Line.stations.firstOrNull { it.seq == i }?.name ?: return null
+        return if (kotlin.math.abs(seq - i) < 0.12) "bei $name" else "nahe $name"
+    }
+
+    /** Eigener Hintergrund-Faden fuer die Anheft-Karte: notify() ist ein Aufruf an Android, der haengen kann
+     *  (am 01.12. > 5 s beim Antippen von "Anheften" -> "App reagiert nicht"). Der Reihe nach, nie parallel. */
+    private val pinWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     fun onPinned(ctx: Context, snap: Snapshot?, atStation: Boolean = false) {
+        val app = ctx.applicationContext
+        pinWorker.execute {
+            runCatching { onPinnedNow(app, snap, atStation) }.onFailure { android.util.Log.w("RB64", "Anheft-Karte nicht gezeigt", it) }
+        }
+    }
+
+    private fun onPinnedNow(ctx: Context, snap: Snapshot?, atStation: Boolean) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         val p = Repo.prefs(ctx)
         val train = Repo.pinnedTrain(ctx)
         de.rb64.live.ride.RideStore.init(ctx)
-        val riding = de.rb64.live.ride.RideStore.state.value?.info?.train == train
+        // waehrend jeder Aufzeichnung keine zweite Live-Karte (auch wenn ein anderer Zug aufgezeichnet wird)
+        val riding = de.rb64.live.ride.RideStore.state.value != null
         if (train == null || snap == null || riding || !permitted(ctx)) { nm.cancel(PIN_ID); return }
         val rel = Repo.pinnedRelId(ctx)?.let { Repo.relById(snap, it) } ?: Repo.currentRel(ctx, snap) ?: run { nm.cancel(PIN_ID); return }
         val r = rel.rows.firstOrNull { it.train == train } ?: run { nm.cancel(PIN_ID); return }
@@ -174,8 +193,13 @@ object Notifier {
         if (!Repo.pinLock(ctx) && !alert) { nm.cancel(PIN_ID); return }
 
         val departed = r.depEpoch < now - 60_000
+        // Position gerade live von Mitfahrenden (Live-Teilen)? Dann deutlich so kennzeichnen: Titel, Text, Symbol.
+        // Auch vor der Abfahrt: wo der Zug auf dem Weg zu dir gerade ist, ist dann das Interessanteste
+        val live = LiveGps.positions(ctx, now)[r.train]?.takeIf { !r.cancelled }
+        val liveAt = live?.let { nearName(it.seq) }
         val title = when {
             r.cancelled -> "Dein Zug ${r.depPlanned} fällt aus"
+            live != null && departed -> "Dein Zug live" + (liveAt?.let { " · $it" } ?: "") + " · an ${r.arrExpected}"
             departed -> "Dein Zug ist unterwegs · an ${r.arrExpected}"
             r.depDelay >= 1 -> "Dein Zug ${r.depExpected} (+${r.depDelay}) → ${rel.to}"
             else -> "Dein Zug ${r.depExpected} → ${rel.to} · pünktlich"
@@ -184,15 +208,20 @@ object Notifier {
             if (!r.cancelled && r.depDelay >= 1 && !departed) "Plan ${r.depPlanned}" else null,
             r.platform?.let { "Gleis $it" },
             if (!r.cancelled && !departed) "an ${r.arrExpected}" else null,
-            if (!r.cancelled && !departed) r.whereText() else null,
+            if (!r.cancelled && !departed && live == null) r.whereText() else null,
             r.reason?.takeIf { !r.cancelled }?.replaceFirstChar { it.uppercase() },
         ).joinToString(" · ").let { if (here && !departed && !r.cancelled) "Du bist am Bahnhof · $it" else it }
+            .let {
+                if (live == null) it
+                else (if (departed) "Live-Position von Mitfahrenden" else "Zug live ${liveAt ?: "unterwegs"}") +
+                    ", vor ${((now - live.at) / 1000).coerceAtLeast(0)} s" + (if (it.isNotEmpty()) " · $it" else "")
+            }
         val open = PendingIntent.getActivity(ctx, 9, Intent(ctx, MainActivity::class.java)
             .putExtra("train", r.train).putExtra("dep", r.depPlanned).putExtra("rel", rel.id)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(ctx, if (alert) CH_PIN_ALERT else CH_PIN)   // Builder, wird unten ggf. zum Live Update
-            .setSmallIcon(R.drawable.ic_notify)
+            .setSmallIcon(if (live != null) R.drawable.ic_notify_live else R.drawable.ic_notify)   // Statusleiste: live
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
@@ -228,11 +257,12 @@ object Notifier {
             val toHigher = names.size >= 2 && L.seqOf(names.last()) > L.seqOf(names.first())
             if (!departed) {
                 // der Zug faehrt auf deinen Bahnhof zu; kurz vor der Abfahrt zaehlt der Chip herunter
-                val bar = L.approach(rel.from, toHigher, trip?.pos ?: -1.0) ?: de.rb64.live.LiveCard.Bar(names, 0.0, names.lastIndex, null)
+                val bar = L.approach(rel.from, toHigher, live?.seq ?: trip?.pos ?: -1.0) ?: de.rb64.live.LiveCard.Bar(names, 0.0, names.lastIndex, null)
                 L.apply(ctx, n, bar, "ab ${r.depExpected}", L.countdown(r.depEpoch, now),
                     r.platform?.let { LiveCard.Badge.Platform(it) })
             } else {
-                val pos = trip?.pos?.takeIf { it >= 0 }
+                // Balken: live gemeldete Position bevorzugen (frischer als Fahrplan/Echtzeit)
+                val pos = live?.seq ?: trip?.pos?.takeIf { it >= 0 }
                 val cross = L.crossingIndex(trip, names, pos)
                 val prog = pos?.let { L.fraction(names, it) } ?: r.marker.takeIf { it in 0.0..1.0 } ?: 0.0
                 L.apply(ctx, n, de.rb64.live.LiveCard.Bar(names, prog, names.lastIndex, cross, delay = r.arrDelay, start = true),
@@ -240,7 +270,7 @@ object Notifier {
                 // steht gerade am Kreuzungshalt: das ist die wichtigste Nachricht
                 val cs = cross?.let { names[it] }
                 if (cs != null && pos != null && kotlin.math.abs(pos - L.seqOf(cs)) < 0.05)
-                    n.setContentTitle("Dein Zug wartet in $cs auf Gegenzug")
+                    n.setContentTitle((if (live != null) "Live: " else "") + "Dein Zug wartet in $cs auf Gegenzug")
             }
         }
         nm.notify(PIN_ID, n.build())
@@ -251,7 +281,8 @@ object Notifier {
         if (!s.enabled || !permitted(ctx)) return
         // waehrend einer Fahrtaufzeichnung sitzt man schon im Zug -> keine Meldungen zu anderen Zuegen
         de.rb64.live.ride.RideStore.init(ctx)
-        if (de.rb64.live.ride.RideStore.state.value != null) return
+        // erst im Zug still: vor dem Einstieg soll z. B. ein Ausfall noch gemeldet werden
+        if (de.rb64.live.ride.RideStore.state.value?.let { de.rb64.live.ride.RideService.isDeparted(it) } == true) return
         val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
 
         val state = ctx.getSharedPreferences("rb64_notify", Context.MODE_PRIVATE)

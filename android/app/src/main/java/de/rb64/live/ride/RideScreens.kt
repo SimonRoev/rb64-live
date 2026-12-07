@@ -86,7 +86,7 @@ fun RideScreen(s: RideState) {
     fun timeAt(st: String) = live?.stops?.firstOrNull { it.name == st }?.time?.ifBlank { null } ?: s.info.dbExpected[st]
 
     Column(Modifier.fillMaxSize()) {
-        TopBar(if (departed) "Fahrt läuft" else "Warte auf den Zug", below = {
+        TopBar(if (departed) "Unterwegs" else "Wartet auf den Zug", below = {
             Row(Modifier.fillMaxWidth().padding(end = Dim.s8, bottom = Dim.s4), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
                     Text("${s.info.train} → ${s.info.to}", style = Ts.textStrong, color = Rb.c.onHeader)
@@ -129,8 +129,9 @@ fun RideScreen(s: RideState) {
                 }
             }
 
-            SectionHeader("Markieren")
-            TAG_TEXT.entries.chunked(2).forEach { pair ->
+            // Markieren erst im fahrenden Zug (am Bahnsteig gibt es noch kein Signal und keinen vollen Zug)
+            if (RideService.isDeparted(s)) SectionHeader("Markieren")
+            if (RideService.isDeparted(s)) TAG_TEXT.entries.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(Dim.s8)) {
                     pair.forEach { (kind, label) ->
                         val count = s.tags.count { it.kind == kind }
@@ -141,7 +142,8 @@ fun RideScreen(s: RideState) {
                 }
             }
             Spacer(Modifier.height(Dim.s8))
-            RbButton("Fahrt beenden", { ctx.startService(Intent(ctx, RideService::class.java).setAction(RideService.ACTION_STOP)) },
+            RbButton(if (RideService.isDeparted(s)) "Fahrt beenden" else "Nicht mitfahren",
+                { ctx.startService(Intent(ctx, RideService::class.java).setAction(RideService.ACTION_STOP)) },
                 Modifier.fillMaxWidth(), icon = RbIcons.stop)
             Text("Am Ziel endet die Aufzeichnung von selbst. Gespeichert werden nur Punkte entlang der Strecke.",
                 style = Ts.small, color = Rb.c.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -212,7 +214,8 @@ fun SummaryScreen(s: RideState, onBack: () -> Unit) {
             RbCard(padding = 0.dp) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = Dim.s16, vertical = Dim.s8)) {
                     Text("", Modifier.weight(1f))
-                    listOf("Plan", "Prognose", "gemessen").forEach { Text(it, style = Ts.small, color = Rb.c.muted, modifier = Modifier.width(72.dp)) }
+                    // schmale Spalten (60 dp), damit lange Halte wie "Burgsteinfurt an" auch auf 360 dp in eine Zeile passen
+                    listOf("Plan", "DB", "Ist").forEach { Text(it, style = Ts.small, color = Rb.c.muted, maxLines = 1, modifier = Modifier.width(60.dp)) }
                 }
                 s.info.stops.forEach { st ->
                     val measured = if (st == s.info.to) arrTo else deps[st]
@@ -220,11 +223,14 @@ fun SummaryScreen(s: RideState, onBack: () -> Unit) {
                     val d = deltaMin(plan ?: s.info.dbExpected[st], measured)
                     Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch).padding(horizontal = Dim.s16), verticalAlignment = Alignment.CenterVertically) {
                         Text(st + if (st == s.info.to) " an" else "", style = Ts.text, modifier = Modifier.weight(1f))
-                        Text(plan ?: "", style = Ts.text, modifier = Modifier.width(72.dp))
-                        Text(s.info.dbExpected[st] ?: "–", style = Ts.text, color = Rb.c.muted, modifier = Modifier.width(72.dp))
-                        Text(measured?.let { HM.format(Date(it)) + (d?.takeIf { x -> x > 0 }?.let { x -> " +$x" } ?: "") } ?: "–",
-                            style = Ts.textStrong, modifier = Modifier.width(72.dp),
-                            color = when { (d ?: 0) >= 6 -> Rb.c.bad; (d ?: 0) >= 3 -> Rb.c.warn; else -> Rb.c.onSurface })
+                        Text(plan ?: "", style = Ts.text, maxLines = 1, modifier = Modifier.width(60.dp))
+                        Text(s.info.dbExpected[st] ?: "–", style = Ts.text, color = Rb.c.muted, maxLines = 1, modifier = Modifier.width(60.dp))
+                        // gemessene Zeit, die Abweichung klein darunter (in einer Zeile waere "07:45 +12" zu breit)
+                        val col = when { (d ?: 0) >= 6 -> Rb.c.bad; (d ?: 0) >= 3 -> Rb.c.warn; else -> Rb.c.onSurface }
+                        Column(Modifier.width(60.dp)) {
+                            Text(measured?.let { HM.format(Date(it)) } ?: "–", style = Ts.textStrong, color = col, maxLines = 1)
+                            d?.takeIf { x -> x > 0 && measured != null }?.let { x -> Text("+$x", style = Ts.small, color = col, maxLines = 1) }
+                        }
                     }
                 }
             }
@@ -325,7 +331,10 @@ fun RideListScreen(rides: List<RideMeta>, onOpen: (String) -> Unit, onGoDepartur
             if (rides.size >= 2) item {
                 val d = rides.mapNotNull { it.arrDelta }
                 RbCard {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Dim.s16)) {
+                    // bricht bei grosser Schrift ganze Kennzahlen in die naechste Zeile um (nicht "pünktli-ch")
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(Dim.s16),
+                        verticalArrangement = Arrangement.spacedBy(Dim.s8)) {
                         Stat("${rides.size}", "Fahrten")
                         Stat("%.0f\u00A0km".format(Locale.GERMANY, rides.sumOf { it.km }), "gefahren")
                         if (d.isNotEmpty()) Stat(d.sorted()[d.size / 2].let { m -> when { m > 0 -> "+$m"; m < 0 -> "−${-m}"; else -> "±0" } }, "meist am Ziel")
@@ -387,8 +396,8 @@ fun RideListScreen(rides: List<RideMeta>, onOpen: (String) -> Unit, onGoDepartur
 @Composable
 private fun Stat(value: String, label: String) {
     Column {
-        Text(value, style = Ts.title)
-        Text(label, style = Ts.small, color = Rb.c.muted)
+        Text(value, style = Ts.title, maxLines = 1, softWrap = false)
+        Text(label, style = Ts.small, color = Rb.c.muted, maxLines = 1, softWrap = false)
     }
 }
 
@@ -403,7 +412,7 @@ private fun DeleteRideDialog(uploaded: Boolean, onLocal: () -> Unit, onEverywher
         containerColor = Rb.c.surface,
         title = { Text("Fahrt löschen", style = Ts.title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Dim.s12)) {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Dim.s12)) {
                 DeleteOption("Überall löschen",
                     if (uploaded) "Vom Handy und vom Server. Die Messpunkte werden dort entfernt und nicht mehr für die Prognose genutzt."
                     else "Vom Handy; hochgeladen wird sie dann nicht mehr.",

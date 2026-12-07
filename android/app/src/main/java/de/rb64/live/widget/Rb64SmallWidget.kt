@@ -14,6 +14,8 @@ import android.widget.RemoteViews
 import de.rb64.live.MainActivity
 import de.rb64.live.R
 import de.rb64.live.Repo
+import de.rb64.live.plusMin
+import de.rb64.live.splitDelay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,8 +48,10 @@ class Rb64SmallWidget : AppWidgetProvider() {
             val snap = Repo.load(ctx)
             val rel = Repo.currentRel(ctx, snap)
             val upcoming = rel?.let { Repo.visibleRows(it, false) }.orEmpty()
-            val pin = Repo.pinnedTrain(ctx)
-            val r = upcoming.firstOrNull { it.train == pin } ?: upcoming.firstOrNull()
+            val mine = Rb64WidgetProvider.mine(ctx, rel)      // dein Zug; im Zug zaehlt die Ankunft
+            val onBoard = mine?.onBoard == true
+            val r = mine?.row ?: upcoming.firstOrNull()
+            val delay = r?.let { if (onBoard) it.arrDelay else it.depDelay } ?: 0
             val stale = snap?.stale() == true
             val route = rel?.let { "${it.from} → ${it.to}" } ?: ""
             if (r == null) {
@@ -59,21 +63,21 @@ class Rb64SmallWidget : AppWidgetProvider() {
             }
             val col = when {
                 stale || r.cancelled -> R.color.widget_muted
-                r.depDelay >= 6 -> R.color.status_bad
-                r.depDelay >= 3 -> R.color.status_warn
+                delay >= 6 -> R.color.status_bad
+                delay >= 3 -> R.color.status_warn
                 else -> R.color.widget_text
             }
-            v.setTextViewText(R.id.time, if (r.cancelled) strike(r.depPlanned) else r.depExpected)
+            v.setTextViewText(R.id.time, if (r.cancelled) strike(r.depPlanned) else if (onBoard) r.arrExpected else r.depExpected)
             v.setTextColor(R.id.time, ctx.getColor(col))
-            v.setViewVisibility(R.id.plan, if (!r.cancelled && r.depDelay >= 1) View.VISIBLE else View.GONE)
-            v.setTextViewText(R.id.plan, "Plan ${r.depPlanned}")
+            v.setViewVisibility(R.id.plan, if (!r.cancelled && delay >= 1) View.VISIBLE else View.GONE)
+            v.setTextViewText(R.id.plan, "Plan ${if (onBoard) r.arrPlanned else r.depPlanned}")
             v.setOnClickPendingIntent(R.id.root, Rb64WidgetProvider.openTrain(ctx, r.train, r.depPlanned))
             val pill = when {
                 r.cancelled -> Triple("fällt aus", R.color.status_bad, R.drawable.pill_bad)
                 r.bus -> Triple("Bus", R.color.widget_muted, R.drawable.pill_neutral)
-                stale && r.depDelay >= 3 -> Triple("+${r.depDelay}", R.color.widget_muted, R.drawable.pill_neutral)
-                r.depDelay >= 6 -> Triple("+${r.depDelay}", R.color.status_bad, R.drawable.pill_bad)
-                r.depDelay >= 3 -> Triple("+${r.depDelay}", R.color.status_warn, R.drawable.pill_warn)
+                stale && delay >= 3 -> Triple("+$delay", R.color.widget_muted, R.drawable.pill_neutral)
+                delay >= 6 -> Triple("+$delay", R.color.status_bad, R.drawable.pill_bad)
+                delay >= 3 -> Triple("+$delay", R.color.status_warn, R.drawable.pill_warn)
                 else -> null
             }
             v.setViewVisibility(R.id.pill, if (pill != null) View.VISIBLE else View.GONE)
@@ -83,8 +87,10 @@ class Rb64SmallWidget : AppWidgetProvider() {
                 v.setInt(R.id.pill, "setBackgroundResource", pill.third)
             }
             val sub = listOfNotNull(
-                if (r.cancelled) null else "→ ${r.arrExpected}",
-                if (r.train == pin) "dein Zug" else route,
+                // schmal: die Ankunftsverspaetung steht hier statt als "+6 › +15" in der Pille
+                if (r.cancelled) null else if (onBoard) "an ${mine?.to}"
+                    else "→ ${r.arrExpected}" + (if (r.splitDelay()) " (${plusMin(r.arrDelay)})" else ""),
+                if (mine != null) "dein Zug" else route,
                 if (stale) "Stand ${snap?.fresh?.let { HM.format(Date(it)) }}" else null,
             ).joinToString(" · ")
             v.setTextViewText(R.id.sub, sub)

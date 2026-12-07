@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -85,7 +86,8 @@ fun FeedbackDialog(context: String?, onClose: () -> Unit) {
             if (state == "done") {
                 Text("Ist angekommen. Wenn du eine Antwort möchtest und eine Kontaktmöglichkeit dazugeschrieben hast, melde ich mich.",
                     style = Ts.text)
-            } else Column(verticalArrangement = Arrangement.spacedBy(Dim.s8)) {
+            } else Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),     // grosse Schrift/Tastatur
+                verticalArrangement = Arrangement.spacedBy(Dim.s8)) {
                 if (context != null) Text(context, style = Ts.small, color = Rb.c.muted)
                 OutlinedTextField(
                     value = text, onValueChange = { text = it.take(4000) },

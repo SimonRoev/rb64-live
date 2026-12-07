@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,8 +72,11 @@ fun Row.depColor(stale: Boolean): Color = when {
 fun Row.arrColor(stale: Boolean): Color = if (cancelled || bus) Rb.c.muted else delayColor(arrDelay, stale) ?: Rb.c.onSurface
 
 @Composable
-fun StatusPill(r: Row, stale: Boolean) {
+fun StatusPill(r: Row, stale: Boolean, arrOnly: Boolean = false) {
+    // im Zug zaehlt nur noch die Ankunft
+    @Suppress("NAME_SHADOWING") val r = if (arrOnly && !r.cancelled) r.copy(depDelay = r.arrDelay) else r
     when {
+        r.splitDelay() -> SplitPill(r, stale)
         r.cancelled -> if (stale) NeutralPill("fällt aus") else Pill("fällt aus", Rb.c.bad, Rb.c.badBg)
         r.bus -> NeutralPill("Ersatzbus")
         r.depDelay >= 3 && stale -> NeutralPill("+${r.depDelay}")
@@ -81,7 +85,22 @@ fun StatusPill(r: Row, stale: Boolean) {
     }
 }
 
-private fun Row.hasPill() = cancelled || bus || depDelay >= 3
+/** "+6 › +15": Abfahrt › Ankunft. Farbe nach der groesseren Verspaetung, die kleinere tritt zurueck. */
+@Composable
+private fun SplitPill(r: Row, stale: Boolean) {
+    val worst = maxOf(r.depDelay, r.arrDelay)
+    val fg = delayColor(worst, stale) ?: Rb.c.muted
+    val bg = if (stale) Rb.c.line else if (worst >= 6) Rb.c.badBg else Rb.c.warnBg
+    val arrWorse = r.arrDelay >= r.depDelay
+    val muted = androidx.compose.ui.text.SpanStyle(color = Rb.c.muted)
+    Pill(androidx.compose.ui.text.buildAnnotatedString {
+        append("${plusMin(r.depDelay)} › ${plusMin(r.arrDelay)}")
+        val cut = plusMin(r.depDelay).length
+        if (arrWorse) addStyle(muted, 0, cut + 2) else addStyle(muted, cut, length)
+    }, fg, bg)
+}
+
+private fun Row.hasPill() = cancelled || bus || depDelay >= 3 || splitDelay()
 
 /** Fahrt als ein Satz fuer TalkBack: "7 Uhr 33, heute 7 Uhr 40, 7 Minuten später, wartet in Altenberge". */
 fun Row.spoken(): String {
@@ -92,7 +111,8 @@ fun Row.spoken(): String {
         depDelay >= 1 -> { parts += "heute ${t(depExpected)}"; parts += "$depDelay Minuten später" }
         else -> parts += "pünktlich"
     }
-    if (!cancelled) parts += "Ankunft ${t(arrExpected)}"
+    if (!cancelled) parts += "Ankunft ${t(arrExpected)}" +
+        if (!splitDelay()) "" else if (arrDelay >= 1) ", $arrDelay Minuten später" else ", pünktlich"
     reason?.let { parts += it }
     return parts.joinToString(", ")
 }
@@ -156,7 +176,7 @@ fun HeroCard(
             val label = when {
                 r.cancelled -> base
                 rideHere && rideDeparted -> "Unterwegs · Ankunft in"
-                rideHere -> "Du fährst mit · Zug kommt in"
+                rideHere -> "Wartet auf Abfahrt · in"
                 toDep < 2 * 60_000 -> base
                 vis0.relTime -> "$base · Abfahrt in"
                 else -> "$base · Abfahrt"
@@ -164,8 +184,10 @@ fun HeroCard(
             Text(label, style = Ts.smallStrong, color = if (pinned || rideHere) Rb.c.primary else Rb.c.muted,
                 modifier = Modifier.weight(1f))
             // auf einen Blick: auch "pünktlich" zeigen (Echtzeit vorhanden), nicht nur Verspaetungen
-            if (!r.hasPill() && r.realtime && !stale && r.depDelay <= 0) Pill("pünktlich", Rb.c.ok, Rb.c.okBg)
-            else StatusPill(r, stale)
+            val onBoard = rideHere && rideDeparted
+            val late = if (onBoard) r.arrDelay else r.depDelay
+            if (!r.cancelled && !r.bus && (onBoard || !r.splitDelay()) && r.realtime && !stale && late <= 0) Pill("pünktlich", Rb.c.ok, Rb.c.okBg)
+            else StatusPill(r, stale, arrOnly = onBoard)
         }
         Spacer(Modifier.height(Dim.s4))
         val vis = LocalVis.current
@@ -231,7 +253,7 @@ fun HeroCard(
         val canPin = onTogglePin != null && !pinned && !r.cancelled && r.arrEpoch > now
         if (rideHere || (canRide && !canPin)) {
             Spacer(Modifier.height(Dim.s12))
-            if (rideHere) RbButton(if (rideDeparted) "Aufzeichnung läuft · beenden" else "Aufzeichnung abbrechen",
+            if (rideHere) RbButton(if (rideDeparted) "Fahrt beenden" else "Nicht mitfahren",
                 onStopRide, Modifier.fillMaxWidth(), icon = RbIcons.stop, primary = false)
             else RbButton("Ich fahre mit", onRide, Modifier.fillMaxWidth(), icon = RbIcons.play)
         }
@@ -293,21 +315,30 @@ fun ApproachStrip(r: Row, stale: Boolean) {
         else -> -1
     }
     val near = kotlin.math.abs(hs - bs) <= 3
-    val first = (if (near && bs != hs) bs else hs - 3 * dir).coerceIn(1, de.rb64.live.ride.Stations.all.size)
+    // zwischen zwei Halten: ab dem zuletzt verlassenen zeigen, damit der Zug zwischen zwei Punkten steht (nicht auf dem naechsten)
+    val fs = r.beforeFrom?.let { LiveCard.seqOf(it) } ?: -1
+    val start = if (fs > 0 && kotlin.math.abs(hs - fs) <= 3) fs else bs
+    // links beginnt die Leiste immer dort, wo die linke Beschriftung hinzeigt (kommt der Zug aus Altenberge nach Haeger:
+    // nur Altenberge - Haeger, nicht noch zwei Punkte davor, die wie Halte dazwischen aussehen)
+    val first = (if (near && (bs != hs || fs > 0)) start else hs - 3 * dir).coerceIn(1, de.rb64.live.ride.Stations.all.size)
     val seqs = generateSequence(first) { it + dir }.takeWhile { (it - hs) * dir <= 0 }.toList()
     if (seqs.size < 2) return
     val names = seqs.map { de.rb64.live.ride.Stations.all[it - 1].name }
     val n = names.size
     val trainAt = if (near) seqs.indexOf(bs).coerceAtLeast(0) else 0
+    // zwischen zwei Halten: Symbol in die Mitte zwischen dem verlassenen und dem naechsten Halt
+    val between = near && trainAt > 0 && r.beforeFrom != null
+    val trainX = if (between) trainAt - 0.5f else trainAt.toFloat()
     val col = if (stale) Rb.c.graphic else delayColor(r.depDelay, false) ?: Rb.c.primary
     val track = Rb.c.line
     val surface = Rb.c.surface
     val graphic = Rb.c.graphic
     BoxWithConstraints(Modifier.fillMaxWidth().height(46.dp)) {
         val w = maxWidth
-        fun x(i: Int) = (w - 16.dp) * (i.toFloat() / (n - 1)) + 8.dp
+        fun x(i: Float) = (w - 16.dp) * (i / (n - 1)) + 8.dp
+        fun x(i: Int) = x(i.toFloat())
         Box(Modifier.offset(x = 8.dp, y = 12.dp).width(w - 16.dp).height(4.dp).clip(RoundedCornerShape(999.dp)).background(track))
-        if (trainAt > 0) Box(Modifier.offset(x = 8.dp, y = 12.dp).width(x(trainAt) - 8.dp).height(4.dp)
+        if (trainX > 0f) Box(Modifier.offset(x = 8.dp, y = 12.dp).width(x(trainX) - 8.dp).height(4.dp)
             .clip(RoundedCornerShape(999.dp)).background(col.copy(alpha = 0.5f)))
         names.forEachIndexed { i, _ ->
             val homeDot = i == n - 1
@@ -316,12 +347,14 @@ fun ApproachStrip(r: Row, stale: Boolean) {
         }
         // Zug in Seitenansicht (wie auf dem Sperrbildschirm); weiter weg: am linken Rand, halb transparent
         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_tracker), null,
-            modifier = Modifier.offset(x = x(trainAt) - 16.dp, y = 0.dp).width(32.dp).height(16.dp)
+            modifier = Modifier.offset(x = x(trainX) - 16.dp, y = 0.dp).width(32.dp).height(16.dp)
                 .alpha(if (near) 1f else 0.55f))
         // Beschriftung: wo der Zug ist (links) und dein Bahnhof (rechts)
-        Text(if (near) names[trainAt] else "… $at", style = Ts.small, color = Rb.c.muted, maxLines = 1,
+        // steht der Zug schon an deinem Bahnhof: links nicht nochmal derselbe Name ("Häger … Häger"), sondern woher er kommt
+        val here = near && trainAt == n - 1 && !between
+        Text(if (here) names[0] else if (between) "aus ${r.beforeFrom}" else if (near) names[trainAt] else "… $at", style = Ts.small, color = Rb.c.muted, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.offset(y = 26.dp).width(w * 0.5f))
-        Text(home, style = Ts.small, color = Rb.c.onSurface, maxLines = 1, textAlign = TextAlign.End,
+        Text(if (here) "$home · Zug ist da" else home, style = Ts.small, color = Rb.c.onSurface, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.End,
             modifier = Modifier.offset(x = w * 0.5f, y = 26.dp).width(w * 0.5f))
     }
 }
@@ -381,10 +414,12 @@ fun StopStrip(r: Row, stale: Boolean) {
                 .background(surface).border(2.dp, Rb.c.warn, RoundedCornerShape(4.dp)))
             else Box(Modifier.offset(x = x(i.toDouble()) - 6.dp, y = 2.dp).size(12.dp).clip(CircleShape)
                 .background(if (done) train else surface).border(2.dp, if (done) train else graphic, CircleShape))
-            val label = n <= 3 || i == 0 || i == n - 1 || i == nextIdx || s.hang
+            // Zwischenhalte nur beschriften, wenn das Schild nicht auf Start- oder Zielschild liegt
+            val clear = i == 0 || i == n - 1 || (x(i.toDouble()) - x(0.0) >= 100.dp && x((n - 1).toDouble()) - x(i.toDouble()) >= 100.dp)
+            val label = (n <= 3 || i == 0 || i == n - 1 || i == nextIdx || s.hang) && clear
             if (label) {
                 val align = when (i) { 0 -> 0.dp; n - 1 -> w - 96.dp; else -> x(i.toDouble()) - 48.dp }
-                Text(s.name, style = Ts.small, maxLines = 1,
+                Text(s.name, style = Ts.small, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     color = if (s.hang) Rb.c.warn else if (i == 0 || i == n - 1) Rb.c.onSurface else Rb.c.muted,
                     textAlign = when (i) { 0 -> TextAlign.Start; n - 1 -> TextAlign.End; else -> TextAlign.Center },
                     modifier = Modifier.offset(x = align.coerceIn(0.dp, maxOf(0.dp, w - 96.dp)), y = 20.dp).width(96.dp))
@@ -437,7 +472,8 @@ fun TripSheet(
         // Hauptknopf fest unten: Anheften (dein Zug auf Sperrbildschirm/Live Update); angeheftet: "Ich fahre mit"
         val canPin = onTogglePin != null && !r.cancelled && r.arrEpoch > now
         when {
-            rideHere -> RbButton("Aufzeichnung läuft · beenden", onStopRide, Modifier.fillMaxWidth(), icon = RbIcons.stop, primary = false)
+            rideHere -> RbButton(if (de.rb64.live.ride.RideStore.state.value?.let { de.rb64.live.ride.RideService.isDeparted(it) } == true) "Fahrt beenden" else "Nicht mitfahren", onStopRide, Modifier.fillMaxWidth(),
+                icon = RbIcons.stop, primary = false)
             canPin && !pinned -> RbButton("Als meinen Zug anheften", onTogglePin!!, Modifier.fillMaxWidth(), icon = RbIcons.pin)
             canRide -> RbButton("Ich fahre mit", onRide, Modifier.fillMaxWidth(), icon = RbIcons.play)
         }
@@ -502,14 +538,15 @@ fun TripSheet(
                 val here = pos >= 0 && kotlin.math.abs(pos - i) < 0.5
                 val end = i == 0 || i == r.stops.size - 1
                 Row(
-                    Modifier.fillMaxWidth().height(Dim.touch)
+                    // mindestens 48 hoch, mit grosser Schrift oder "wartet auf Gegenzug" hoeher (Linie waechst mit)
+                    Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).heightIn(min = Dim.touch)
                         .then(if (i == 0) Modifier.clip(RoundedCornerShape(Dim.rButton)).background(Rb.c.background) else Modifier)
                         .padding(horizontal = Dim.s8),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.width(Dim.icon).height(Dim.touch), contentAlignment = Alignment.Center) {
-                        if (i > 0) Box(Modifier.align(Alignment.TopCenter).width(4.dp).height(24.dp).background(if (done || here) train else Rb.c.line))
-                        if (i < r.stops.size - 1) Box(Modifier.align(Alignment.BottomCenter).width(4.dp).height(24.dp).background(if (done) train else Rb.c.line))
+                    Box(Modifier.width(Dim.icon).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        if (i > 0) Box(Modifier.align(Alignment.TopCenter).width(4.dp).fillMaxHeight(0.5f).background(if (done || here) train else Rb.c.line))
+                        if (i < r.stops.size - 1) Box(Modifier.align(Alignment.BottomCenter).width(4.dp).fillMaxHeight(0.5f).background(if (done) train else Rb.c.line))
                         when {
                             here -> Box(Modifier.size(16.dp).clip(CircleShape).background(train))
                             s.hang -> Box(Modifier.size(12.dp).clip(RoundedCornerShape(4.dp)).background(Rb.c.surface).border(2.dp, Rb.c.warn, RoundedCornerShape(4.dp)))

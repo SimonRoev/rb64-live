@@ -36,7 +36,8 @@ data class Row(
     val arrPlatform: String?,
     val stops: List<Stop>,
     val marker: Double,          // Position auf der Strecke 0..1, -1 = nicht auf der Strecke
-    val before: String?,         // "Zug noch in ..."
+    val before: String?,         // "Zug noch in ...": Halt, an dem der Zug steht, bzw. den er als naechsten erreicht
+    val beforeFrom: String? = null, // zwischen zwei Halten: der zuletzt verlassene ("Zug kommt aus ..."), sonst null
     val dbDelay: Int? = null,    // Verspaetung laut DB; depDelay ist die eigene Prognose (>= DB)
     val hist: Hist? = null,
     val realtime: Boolean = true, // false = nur Fahrplan (DB hat fuer diese Fahrt noch keine Echtzeitdaten)
@@ -184,13 +185,21 @@ data class Snapshot(
             // Position: auf dem Abschnitt (0..1) oder "Zug noch in ..."
             var marker = -1.0
             var before: String? = null
+            var beforeFrom: String? = null
             val p = t.pos
             if (p >= 0) {
                 val inSection = if (es) p in from.toDouble()..to.toDouble() else p in to.toDouble()..from.toDouble()
                 if (inSection) marker = (p - from) / (to - from)
                 else if (if (es) p < from else p > from) {
                     val r = Math.round(p).toInt()
-                    before = name(if (kotlin.math.abs(p - r) < 0.02) r else if (es) kotlin.math.ceil(p).toInt() else kotlin.math.floor(p).toInt())
+                    if (kotlin.math.abs(p - r) < 0.02) before = name(r)        // steht an einem Halt
+                    else {
+                        // unterwegs zwischen zwei Halten: naechster Halt voraus und der zuletzt verlassene
+                        // (nicht "schon da"/"noch in X", nur weil X der naechste Halt ist)
+                        val ahead = if (es) kotlin.math.ceil(p).toInt() else kotlin.math.floor(p).toInt()
+                        before = name(ahead)
+                        beforeFrom = name(if (es) ahead - 1 else ahead + 1)
+                    }
                 }
             } else {
                 val first = t.stops.firstOrNull { it.pdp != null }
@@ -205,7 +214,7 @@ data class Snapshot(
                 depPlanned = hm(pdp), depExpected = hm(pdp + dd), depEpoch = ep(pdp + dd), depDelay = dd,
                 arrPlanned = hm(par), arrExpected = hm(par + da), arrEpoch = ep(par + da), arrDelay = da,
                 cancelled = cancelled, bus = t.bus, past = false, reason = reason,
-                platform = a.platform, arrPlatform = b.platform, stops = strip, marker = marker, before = before,
+                platform = a.platform, arrPlatform = b.platform, stops = strip, marker = marker, before = before, beforeFrom = beforeFrom,
                 dbDelay = if (t.bus || cancelled) null else (a.dbDp ?: a.ddp)?.coerceAtLeast(0),
                 hist = a.hist,
                 realtime = t.realtime,
@@ -369,6 +378,46 @@ object Repo {
     }.distinctBy { it.first }
 
     // ---------------------------------------------------------------- Richtung
+    /**
+     * Strecke verkehrt herum eingerichtet? Wer vor der Wechsel-Uhrzeit mehrmals b -> a faehrt (und nachmittags a -> b),
+     * nie andersherum, bekommt "Strecke umdrehen" angeboten - sonst zeigt die App morgens die falsche Richtung und
+     * "Ich fahre mit" startet den falschen Zug. Index der Strecke oder null.
+     */
+    fun flipSuggestion(ctx: Context, rides: List<de.rb64.live.ride.RideMeta>, now: Long = System.currentTimeMillis()): Int? {
+        if (!autoReturn(ctx)) return null
+        val p = prefs(ctx); val hour = switchHour(ctx)
+        val recent = rides.filter { it.started > now - 21 * 86_400_000L }.take(30)
+        favs(ctx).forEachIndexed { i, f ->
+            if (p.getBoolean("flip_no_${f.hinId}", false)) return@forEachIndexed
+            val a = Line.name(f.a); val b = Line.name(f.b)
+            var ok = 0; var rev = 0
+            for (m in recent) {
+                val fwd = m.from == a && m.to == b
+                if (!fwd && !(m.from == b && m.to == a)) continue
+                val morning = Calendar.getInstance().apply { timeInMillis = m.started }.get(Calendar.HOUR_OF_DAY) < hour
+                if (fwd == morning) ok++ else rev++
+            }
+            if (rev >= 2 && ok == 0) return i
+        }
+        return null
+    }
+
+    /** Strecke i umdrehen (Start und Ziel tauschen); die Auswahl bleibt auf ihr. */
+    fun flipFav(ctx: Context, i: Int) {
+        val list = favs(ctx).toMutableList()
+        if (i !in list.indices) return
+        list[i] = Fav(list[i].b, list[i].a)
+        setFavs(ctx, list)
+        // ein heute schon gedruecktes ⇅ wuerde das Umdrehen sonst gleich wieder aufheben
+        val p = prefs(ctx)
+        if (autoReturn(ctx)) p.edit().remove("flip_half").apply()
+        else p.edit().putBoolean("manual_return", !p.getBoolean("manual_return", false)).apply()
+    }
+
+    fun dismissFlip(ctx: Context, i: Int) {
+        favs(ctx).getOrNull(i)?.let { prefs(ctx).edit().putBoolean("flip_no_${it.hinId}", true).apply() }
+    }
+
     fun autoReturn(ctx: Context) = prefs(ctx).getBoolean("auto_return", true)
     fun switchHour(ctx: Context) = prefs(ctx).getInt("switch_hour", 13)
     fun setAutoReturn(ctx: Context, on: Boolean, hour: Int = switchHour(ctx)) =
@@ -535,6 +584,15 @@ fun Row.level(): Level = when {
     else -> Level.BAD
 }
 
+/**
+ * Abfahrt und Ankunft sind deutlich verschieden verspaetet (ab 3 min Unterschied): dann beide zeigen, "+6 › +15".
+ * Sonst sagt die Abfahrt genug.
+ */
+fun Row.splitDelay(): Boolean = !cancelled && !bus && kotlin.math.abs(arrDelay - depDelay) >= 3 && maxOf(arrDelay, depDelay) >= 3
+
+/** "+6"; zu frueh zaehlt in "ab › an" als "+0". */
+fun plusMin(d: Int): String = "+${d.coerceAtLeast(0)}"
+
 fun Row.statusShort(): String = when {
     cancelled -> "fällt aus"
     bus -> "Bus"
@@ -576,4 +634,10 @@ fun ageText(ms: Long): String {
 }
 
 /** Wo der Zug vor der Abfahrt steht: "Zug ist noch in X" – oder schon am eigenen Bahnhof. */
-fun Row.whereText(): String? = before?.let { if (it == stops.firstOrNull()?.name) "Zug ist schon da" else "Zug ist noch in $it" }
+fun Row.whereText(): String? = before?.let {
+    when {
+        beforeFrom != null -> "Zug kommt aus $beforeFrom"              // zwischen zwei Halten
+        it == stops.firstOrNull()?.name -> "Zug ist schon da"
+        else -> "Zug ist noch in $it"
+    }
+}

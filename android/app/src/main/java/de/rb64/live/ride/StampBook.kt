@@ -108,6 +108,16 @@ private fun DrawScope.stampIcon(kind: String, col: Color, box: Float, origin: Of
 /** Ein Bahnhofsstempel (gesammelt, leer oder als Geisterstempel). */
 @Composable
 private fun StampCircle(name: String, rot: Float, ghost: Boolean = false, glow: Boolean = false) {
+    // Stempel = Bild in festem Kreis: Systemschriftgroesse nicht anwenden (sonst ragt "BURGSTEINFURT" ueber den Rand)
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, 1f)) {
+        StampCircleBody(name, rot, ghost, glow)
+    }
+}
+
+@Composable
+private fun StampCircleBody(name: String, rot: Float, ghost: Boolean, glow: Boolean) {
     val (col0, icon) = STAMP[name] ?: (Color(0xFF0B5563) to "tor")
     val col = col0.copy(alpha = if (ghost) 0.22f else 0.88f)
     Box(Modifier.size(84.dp).rotate(rot), contentAlignment = Alignment.Center) {
@@ -254,8 +264,8 @@ fun StampBookScreen(rides: List<RideMeta>, onBack: () -> Unit) {
                                             style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))))
                                     }
                                     if (ghost) StampCircle(name, rots[idx], ghost = true)
-                                    else Text(name, style = Ts.small.copy(fontSize = 10.sp), color = Color(0xFF9CA3AF), textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(10.dp))
+                                    else Text(name, style = Ts.small.copy(fontSize = 10.sp), color = Rb.c.muted, textAlign = TextAlign.Center,
+                                        maxLines = 2, modifier = Modifier.padding(6.dp))
                                 }
                                 Text(when {
                                     n == 0 -> " "
@@ -283,7 +293,7 @@ fun StampBookScreen(rides: List<RideMeta>, onBack: () -> Unit) {
                             .padding(horizontal = 12.dp, vertical = 6.dp))
                 }
                 val missing = Extras.SPECIALS.size - have.size
-                if (missing > 0) Text("? ? ?  noch $missing versteckt", style = Ts.smallBold, color = Color(0xFF9CA3AF),
+                if (missing > 0) Text("? ? ?  noch $missing versteckt", style = Ts.smallBold, color = Rb.c.muted,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(999.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp))
             }
@@ -306,7 +316,7 @@ fun StampBookScreen(rides: List<RideMeta>, onBack: () -> Unit) {
                         modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(bg).padding(horizontal = 12.dp, vertical = 6.dp))
                 }
                 val missing = allVars.count { it.name !in vars } + (if (doodles == 0) 1 else 0)
-                if (missing > 0) Text("? ? ?  noch $missing", style = Ts.smallBold, color = Color(0xFF9CA3AF),
+                if (missing > 0) Text("? ? ?  noch $missing", style = Ts.smallBold, color = Rb.c.muted,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(999.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp))
             }
