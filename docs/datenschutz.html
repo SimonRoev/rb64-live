@@ -109,7 +109,9 @@
     <p>Schaltest du zusätzlich „Angehefteten Zug automatisch aufzeichnen“ ein, startet die App beim Betreten deines Bahnhofs
       die Aufzeichnung (Abschnitt 2) für deinen angehefteten Zug, wenn er in den nächsten 20 Minuten fährt, und zeigt dazu eine
       Meldung. Steigst du nicht ein (du gehst weg, der Zug ist weg oder fällt aus) oder tippst du „Nicht mitfahren“, wird die
-      Aufzeichnung verworfen: nichts gespeichert, nichts gesendet.</p>
+      Aufzeichnung verworfen: nichts gespeichert, nichts gesendet. Weil Android das Betreten manchmal zu spät meldet, fragt die
+      App in den letzten 20 Minuten vor der Abfahrt deines angehefteten Zugs auch selbst deinen Standort ab. Sie vergleicht ihn
+      auf dem Handy mit dem Bahnhof; der Standort selbst wird weder gespeichert noch übertragen.</p>
 
     <h2>4. Was auf dem Handy bleibt</h2>
     <p>Deine Strecken, Zeitfenster, angehefteter Zug, Darstellung und deine Fahrten-Liste werden nur auf deinem Gerät
@@ -169,8 +171,9 @@
     <h2>8. Berechtigungen der App</h2>
     <ul>
       <li><strong>Benachrichtigungen:</strong> für Meldungen zu deinen Zügen und den Hinweis auf deinen Monatsrückblick.</li>
-      <li><strong>Genauer Standort:</strong> nur während einer Fahrtaufzeichnung.</li>
-      <li><strong>Standort im Hintergrund:</strong> nur für den Mitfahr-Vorschlag am Bahnhof (optional).</li>
+      <li><strong>Genauer Standort:</strong> während einer Fahrtaufzeichnung und, wenn „Angehefteten Zug automatisch aufzeichnen“
+        eingeschaltet ist, kurz vor der Abfahrt deines angehefteten Zugs.</li>
+      <li><strong>Standort im Hintergrund:</strong> nur für den Mitfahr-Vorschlag und das automatische Aufzeichnen am Bahnhof (optional).</li>
       <li><strong>Im Hintergrund ausführen</strong> (Ausnahme von der Akku-Optimierung, optional): damit Zugdaten auch bei
         strengen Stromsparfunktionen ankommen.</li>
     </ul>
