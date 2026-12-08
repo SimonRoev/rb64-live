@@ -204,7 +204,7 @@ object PCheckStore {
     }
 }
 
-private val HM_P = SimpleDateFormat("HH:mm", Locale.GERMANY)
+private val HM_P = de.rb64.live.TimeFormat("HH:mm")
 private fun hm(t: Long) = HM_P.format(Date(t))
 private fun pl(v: Int) = if (v >= 1) "+$v" else "pünktlich"
 

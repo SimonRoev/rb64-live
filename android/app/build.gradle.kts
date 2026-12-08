@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId = "de.rb64.live"
         minSdk = 31   // Widget-Liste mit Startposition (RemoteCollectionItems) ab Android 12
-        versionCode = 21
-        versionName = "0.17.3"
+        versionCode = 22
+        versionName = "0.17.4"
         targetSdk = 36
     }
 

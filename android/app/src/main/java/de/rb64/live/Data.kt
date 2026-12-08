@@ -4,9 +4,7 @@ import android.content.Context
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import java.io.ByteArrayInputStream
 import java.util.Calendar
 import java.util.zip.GZIPInputStream
@@ -240,7 +238,7 @@ data class Snapshot(
     companion object {
         const val STALE_MS = 15 * 60_000L
         const val AUTO_REFRESH_MS = 5 * 60_000L
-        private val HM = SimpleDateFormat("HH:mm", Locale.GERMANY)
+        private val HM = de.rb64.live.TimeFormat("HH:mm")
         fun relId(from: Int, to: Int) = "$from-$to"
         /** "3-1" -> (3, 1) */
         fun parseRelId(id: String): Pair<Int, Int>? =

@@ -26,9 +26,7 @@ import de.rb64.live.ride.RideService
 import de.rb64.live.ride.RideStore
 import de.rb64.live.sourceText
 import de.rb64.live.splitDelay
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -64,7 +62,7 @@ class Rb64WidgetProvider : AppWidgetProvider() {
         const val ACTION_SWAP = "de.rb64.live.SWAP"
         const val ACTION_REFRESH = "de.rb64.live.REFRESH"
         const val ACTION_PAST = "de.rb64.live.PAST"
-        private val HM = SimpleDateFormat("HH:mm", Locale.GERMANY)
+        private val HM = de.rb64.live.TimeFormat("HH:mm")
 
         fun updateAll(ctx: Context) {
             Rb64SmallWidget.updateAll(ctx)

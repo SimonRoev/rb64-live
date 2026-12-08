@@ -27,9 +27,7 @@ import de.rb64.live.ui.Dim
 import de.rb64.live.ui.Rb
 import de.rb64.live.ui.RbIcons
 import de.rb64.live.ui.Ts
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -48,7 +46,7 @@ data class VehicleView(
     enum class State { NOT_STARTED, RUNNING, ARRIVED, CANCELLED }
 }
 
-private val HM_V = SimpleDateFormat("HH:mm", Locale.GERMANY)
+private val HM_V = de.rb64.live.TimeFormat("HH:mm")
 private const val MIN_TURN = 4
 
 /**

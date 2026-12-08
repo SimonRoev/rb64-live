@@ -82,7 +82,7 @@ private val albumCache = java.util.concurrent.ConcurrentHashMap<String, Ticket>(
 @Volatile private var albumSig: Pair<Int, String?>? = null
 
 private val MONTH = SimpleDateFormat("MMMM yyyy", Locale.GERMANY)
-private val DAY = SimpleDateFormat("dd.MM.", Locale.GERMANY)
+private val DAY = de.rb64.live.TimeFormat("dd.MM.")
 
 @Composable
 fun CardAlbum(rides: List<RideMeta>, modifier: Modifier = Modifier) {

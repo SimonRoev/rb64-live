@@ -214,9 +214,11 @@ class RideService : Service() {
                 if (RideStore.state.value == null) { bail(); return START_NOT_STICKY }
                 if (!goForeground()) {
                     // Android laesst den Dienst nicht starten (z. B. aus dem Hintergrund): keine halbe Fahrt zuruecklassen
+                    val auto = RideStore.state.value?.let { isAuto(this, it) } == true
                     if (fresh) RideStore.discard(this)
-                    de.rb64.live.RideLog.add(this, "Start abgelehnt: Android laesst den Dienst nicht in den Vordergrund")
-                    stopSelf(); return START_NOT_STICKY
+                    de.rb64.live.Repo.prefs(this).edit().remove("ride_auto").apply()
+                    if (!auto) android.widget.Toast.makeText(this, "Die Aufzeichnung konnte nicht starten.", android.widget.Toast.LENGTH_LONG).show()
+                    bail(); return START_NOT_STICKY
                 }
                 requestUpdates()
                 getSystemService(NotificationManager::class.java).cancel(PROMPT_NOTIF_ID)
@@ -241,7 +243,7 @@ class RideService : Service() {
                 if (s == null) { bail(); return START_NOT_STICKY }
                 if (!goForeground()) {
                     de.rb64.live.RideLog.add(this, "Neustart ${s.info.train}: Vordergrund abgelehnt, Fahrt bleibt gespeichert")
-                    stopSelf(); return START_NOT_STICKY
+                    bail(); return START_NOT_STICKY
                 }
                 // liegengebliebene Fahrt (z. B. App-Update mitten in der Fahrt, lange her): ohne neues GPS abschliessen,
                 // damit kein Punkt von woanders (etwa zu Hause) an die alte Fahrt gehaengt wird
@@ -260,15 +262,45 @@ class RideService : Service() {
 
     /** Per startForegroundService gestartet, aber nichts zu tun: kurz in den Vordergrund (Pflicht), dann beenden. */
     private fun bail() {
-        runCatching { startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) }
+        val n = safeNotification()
+        // laesst Android den Standort-Typ nicht zu: als Kurzdienst, sonst beendet Android die App mit einem Absturz
+        runCatching { startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) }.onFailure {
+            runCatching {
+                if (android.os.Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+                else startForeground(NOTIF_ID, n)
+            }
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun goForeground(): Boolean = runCatching {
-        startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        startTicker()
-    }.onFailure { android.util.Log.w("RideService", "Vordergrund-Start abgelehnt", it) }.isSuccess
+    private fun goForeground(): Boolean {
+        val n = safeNotification()
+        return runCatching { startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION); startTicker() }
+            .onFailure { logError("Start abgelehnt (Android)", it) }.isSuccess
+    }
+
+    private var notifFailed = false
+
+    /** Meldung der Fahrt; scheitert die ausfuehrliche, eine schlichte - an der Meldung darf die Aufzeichnung nie haengen. */
+    private fun safeNotification(): Notification = runCatching { buildNotification() }.getOrElse { e ->
+        if (!notifFailed) { notifFailed = true; logError("Meldung nicht moeglich, zeige schlichte", e) }
+        Notification.Builder(this, CH_RIDE)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(RideStore.state.value?.info?.let { "Fahrt ${it.from} → ${it.to}" } ?: "RB64 Live")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(PendingIntent.getActivity(this, 4, Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE))
+            .build()
+    }
+
+    /** Fehler mit Grund ins Fahrtprotokoll (steht dann im Absturzbericht). */
+    private fun logError(what: String, e: Throwable) {
+        android.util.Log.w("RideService", what, e)
+        de.rb64.live.RideLog.add(this, "$what: ${e.javaClass.simpleName} ${e.message?.take(120).orEmpty()}")
+    }
 
     /**
      * Eigener Takt (jede Minute), unabhaengig von GPS: Sicherheitsnetz nach 3 h und Verwerfen ohne Einstieg greifen
@@ -415,7 +447,7 @@ class RideService : Service() {
     }
 
     private fun notifyOngoing() =
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, safeNotification())
 
     private fun buildNotification(): Notification {
         val s = RideStore.state.value

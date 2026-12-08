@@ -50,6 +50,13 @@ object WhatsNew {
     data class Release(val code: Int, val name: String, val items: List<Item>)
 
     val RELEASES: List<Release> = listOf(
+        Release(22, "0.17.4", listOf(
+            Item(RbIcons.check, "Mitfahren auf Android 16",
+                "Auf manchen Handys mit Android 16 stürzte die App ab, sobald du „Ich fahre mit“ angetippt hast. Das ist behoben, " +
+                    "und auch die Live-Anzeige deines angehefteten Zugs erscheint dort jetzt."),
+            Item(RbIcons.clock, "Immer die richtige Zeit",
+                "Selten stand auf dem Sperrbildschirm oder im Widget eine falsche Abfahrtszeit, bis die nächste Aktualisierung kam. Das ist behoben."),
+        )),
         Release(21, "0.17.3", listOf(
             Item(RbIcons.play, "Automatischer Start zuverlässiger",
                 "Android meldet „du bist am Bahnhof“ manchmal zu spät. Ist dein angehefteter Zug kurz vor der Abfahrt, " +

@@ -394,4 +394,4 @@ fun TrainMapDialog(snap: Snapshot, train: String, lo: Int, hi: Int, onClose: () 
     }
 }
 
-private val HM_MAP = java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY)
+private val HM_MAP = de.rb64.live.TimeFormat("HH:mm")

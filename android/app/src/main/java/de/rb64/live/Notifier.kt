@@ -111,11 +111,14 @@ object Notifier {
             .setContentText(body)
             .setStyle(android.app.Notification.BigTextStyle().bigText(body))
             .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, 12, Intent(ctx, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE))
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis() % 100000).toInt() + 7000, n)
     }
 
-    fun permitted(ctx: Context) =
+    /** Vor Android 13 gibt es die Berechtigung nicht (Abfrage sagt dann immer "nein"), Meldungen sind erlaubt. */
+    fun permitted(ctx: Context) = android.os.Build.VERSION.SDK_INT < 33 ||
         ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private fun today(): String = Calendar.getInstance().let { "${it.get(Calendar.YEAR)}-${it.get(Calendar.DAY_OF_YEAR)}" }

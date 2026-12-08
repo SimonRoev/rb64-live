@@ -52,8 +52,8 @@ data class Ticket(
 }
 
 object Tickets {
-    private val HM = SimpleDateFormat("HH:mm", Locale.GERMANY)
-    private val DM = SimpleDateFormat("ddMM", Locale.GERMANY)
+    private val HM = de.rb64.live.TimeFormat("HH:mm")
+    private val DM = de.rb64.live.TimeFormat("ddMM")
     private val WD = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
     private fun prefs(ctx: Context) = de.rb64.live.Repo.prefs(ctx)

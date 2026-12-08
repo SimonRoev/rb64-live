@@ -16,9 +16,7 @@ import de.rb64.live.R
 import de.rb64.live.Repo
 import de.rb64.live.plusMin
 import de.rb64.live.splitDelay
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /** Kleines Widget (2x1): nur der naechste bzw. angeheftete Zug der aktiven Strecke. Antippen oeffnet die App. */
 class Rb64SmallWidget : AppWidgetProvider() {
@@ -29,7 +27,7 @@ class Rb64SmallWidget : AppWidgetProvider() {
     }
 
     companion object {
-        private val HM = SimpleDateFormat("HH:mm", Locale.GERMANY)
+        private val HM = de.rb64.live.TimeFormat("HH:mm")
 
         fun updateAll(ctx: Context) {
             val mgr = AppWidgetManager.getInstance(ctx)

@@ -51,7 +51,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val HM = SimpleDateFormat("HH:mm", Locale.GERMANY)
+private val HM = de.rb64.live.TimeFormat("HH:mm")
 
 /** Minuten zwischen "HH:mm" (Plan) und einer gemessenen Zeit. */
 private fun deltaMin(planned: String?, measured: Long?): Int? = Analyzer.deltaMin(planned, measured)

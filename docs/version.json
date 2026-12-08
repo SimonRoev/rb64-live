@@ -1,10 +1,10 @@
 {
-  "versionCode": 21,
-  "versionName": "0.17.3",
-  "date": "2026-12-07",
+  "versionCode": 22,
+  "versionName": "0.17.4",
+  "date": "2026-12-08",
   "url": "https://simonroev.github.io/rb64-live/download/rb64-live.apk",
   "page": "https://simonroev.github.io/rb64-live/#download",
-  "sha256": "780cf846e7cbf3cdac68ee28202b7274f6294bf387276ac952e166af1cb69c1b",
+  "sha256": "18e1ef52319fa2882df92db843bae68403523467f19421a5ccc063c5fde10427",
   "size": 6779662,
-  "notes": "Verspätung am Ziel auf einen Blick (+6 › +15), Widget zeigt deinen Zug, automatischer Start zuverlässiger, Live schon vor der Abfahrt"
+  "notes": "Absturz bei „Ich fahre mit“ auf Android 16 behoben, Abfahrtszeiten immer richtig"
 }

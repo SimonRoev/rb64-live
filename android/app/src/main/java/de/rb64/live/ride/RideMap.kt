@@ -50,14 +50,12 @@ import de.rb64.live.ui.Rb
 import de.rb64.live.ui.RbCard
 import de.rb64.live.ui.Rb64Colors
 import de.rb64.live.ui.Ts
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 
-private val HMS = SimpleDateFormat("HH:mm", Locale.GERMANY)
+private val HMS = de.rb64.live.TimeFormat("HH:mm")
 
 /** Aufbereitete Fahrt: projizierte Punkte (Meter), Strecke bis hierhin, geglaettete Geschwindigkeit. */
 private class Track(s: RideState) {

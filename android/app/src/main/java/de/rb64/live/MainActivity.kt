@@ -156,7 +156,7 @@ fun refresh(ctx: android.content.Context) {
     Repo.requestRefresh(ctx)
 }
 
-private val HM = SimpleDateFormat("HH:mm", Locale.GERMANY)
+private val HM = de.rb64.live.TimeFormat("HH:mm")
 
 /** Farbschema und Effekte aus den Einstellungen; Statusleisten-Symbole passend zur Kopfleiste. */
 @Composable

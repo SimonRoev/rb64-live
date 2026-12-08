@@ -69,6 +69,13 @@ object LiveCard {
     /** Leiste, Zug-Symbol, Bild und Chip setzen. [countdownTo] = Epoche der Abfahrt fuer den Countdown im Chip, sonst [chip]. */
     fun apply(ctx: Context, b: Notification.Builder, bar: Bar, chip: String?, countdownTo: Long? = null, badge: Badge? = null) {
         if (android.os.Build.VERSION.SDK_INT < 36 || bar.stops.size < 2) return
+        // Schmuck: klappt er auf einem Geraet nicht, bleibt die normale Meldung (sonst scheitert der ganze Fahrt-Start)
+        runCatching { style(ctx, b, bar, chip, countdownTo, badge) }
+            .onFailure { android.util.Log.w("RB64", "Live-Karte nicht moeglich", it) }
+    }
+
+    @androidx.annotation.RequiresApi(36)
+    private fun style(ctx: Context, b: Notification.Builder, bar: Bar, chip: String?, countdownTo: Long?, badge: Badge?) {
         val primary = ctx.getColor(R.color.widget_primary)
         val n = bar.stops.size
         val p = (bar.progress.coerceIn(0.0, 1.0) * TOTAL).toInt()
@@ -104,7 +111,8 @@ object LiveCard {
         if (bar.start) style.setProgressStartIcon(Icon.createWithResource(ctx, R.drawable.ic_start))
         b.setStyle(style)
         badge?.let { runCatching { b.setLargeIcon(Icon.createWithBitmap(badgeBitmap(ctx, it))) } }
-        b.setRequestPromotedOngoing(true)
+        // wie b.setRequestPromotedOngoing(true) - die Methode gibt es aber erst ab Android 16.1, auf 16.0 stuerzte die App ab
+        b.extras.putBoolean("android.requestPromotedOngoing", true)
         if (countdownTo != null && countdownTo - System.currentTimeMillis() >= 2 * 60_000L) {
             // Chip zaehlt in Minuten bis zur Abfahrt herunter ("12 min"); eine laufende Uhr "14:36" saehe aus wie eine Uhrzeit
             b.setWhen(countdownTo).setShowWhen(true)

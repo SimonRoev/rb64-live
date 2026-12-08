@@ -118,9 +118,9 @@ private val COFFEE = Color(0xFF784A1E)
 
 private val MONO = TextStyle(fontFamily = FontFamily.Monospace, color = INK)
 private val SANS = TextStyle(color = INK, fontFeatureSettings = "tnum")
-private val HM = SimpleDateFormat("HH:mm", Locale.GERMANY)
-private val DMY = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY)
-private val DM = SimpleDateFormat("dd.MM.", Locale.GERMANY)
+private val HM = de.rb64.live.TimeFormat("HH:mm")
+private val DMY = de.rb64.live.TimeFormat("dd.MM.yyyy")
+private val DM = de.rb64.live.TimeFormat("dd.MM.")
 
 private fun prefs(ctx: android.content.Context) = de.rb64.live.Repo.prefs(ctx)
 
