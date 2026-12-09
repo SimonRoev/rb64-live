@@ -545,6 +545,7 @@ val VISUAL_OPTIONS = listOf(
     Triple("map_mini", "Minikarte", "Kleine Übersichtskarte mit dem echten Verlauf"),
     Triple("map_true", "Streckentreue Live-Linie", "Abstände und leichter Schwung wie die echte Strecke; aus = gerade Linie mit gleichen Abständen"),
     Triple("animations", "Sanfte Bewegungen", "Züge gleiten bei neuen Daten an ihre Position"),
+    Triple("unbox", "Neue Karten auspacken", "Eine neue Fahrkarte kommt aus dem Automaten, nach langer Verspätung zerknittert aus der Jackentasche. Antippen deckt sie auf"),
     Triple("widget_strip", "Schattenstreifen im Widget", "Unter der Kopfleiste des Widgets"),
     Triple("big_time", "Große Abfahrtszeit", "Die Zeit im Kasten oben deutlich größer, gut lesbar im Gehen"),
     Triple("daytime_header", "Kopfzeile nach Tageszeit", "Morgens warm, abends violett, nachts dunkel mit Sternen – nach Sonnenauf- und -untergang in Münster"),

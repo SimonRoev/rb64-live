@@ -376,8 +376,11 @@ class RideService : Service() {
                 .setContentTitle("Fahrt gespeichert: ${done.info.train} → ${done.info.to}")
                 .setContentText("Antippen für die Auswertung")
                 .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(this, 5, Intent(this, MainActivity::class.java).putExtra("summary", true)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE))
+                // eigene Nummer: mit der 5 der kurzen Meldungen (ohne "summary") lieferte Android deren alten Intent -
+                // Antippen oeffnete dann nur die App statt der Auswertung mit der neuen Karte
+                .setContentIntent(PendingIntent.getActivity(this, 6, Intent(this, MainActivity::class.java).putExtra("summary", true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 .build())
             return
         }
@@ -706,11 +709,26 @@ class RideService : Service() {
             return expected <= 0 || dep in (expected - 5 * 60_000L)..(expected + 30 * 60_000L)
         }
 
-        /** Hat der Zug den Starthalt schon verlassen? (Abfahrt gemessen, spaeterer Halt erreicht oder schnell unterwegs) */
-        fun isDeparted(s: RideState): Boolean =
-            Analyzer.departures(s.events).containsKey(s.info.from) ||
-                s.events.any { it.station != null && it.station != s.info.from } ||
-                (Analyzer.speedKmh(s.points) ?: 0) >= 25
+        /**
+         * Hat der Zug den Starthalt schon verlassen? Spaeterer Halt erreicht - oder Abfahrt gemessen bzw. schnell unterwegs
+         * UND dabei aus dem Bereich des Einstiegsbahnhofs heraus. Wer am Bahnsteig hin und her geht, wartet noch
+         * (sonst sprang die Anzeige zwischen "Wartet" und "Unterwegs", und die Karte zeigte den eigenen Standort als Zug).
+         */
+        fun isDeparted(s: RideState): Boolean {
+            if (s.events.any { it.station != null && it.station != s.info.from }) return true
+            fun away(p: Pt) = p.acc <= 100f && Stations.near(p.lat, p.lon)?.name != s.info.from
+            val dep = Analyzer.departures(s.events)[s.info.from]
+            if (dep != null) {
+                // nach der gemessenen Abfahrt einmal sicher ausserhalb gewesen: bleibt abgefahren (auch bei Halt vor dem Signal)
+                for (i in s.points.indices.reversed()) {
+                    val p = s.points[i]
+                    if (p.t < dep) break
+                    if (away(p)) return true
+                }
+            }
+            val last = s.points.lastOrNull() ?: return false
+            return (Analyzer.speedKmh(s.points) ?: 0) >= 25 && away(last)
+        }
 
         /** Neue Daten angekommen: laufende Fahrt-Benachrichtigung mit aktuellen Zeiten neu zeichnen. */
         fun refresh(ctx: Context) {

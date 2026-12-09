@@ -513,7 +513,9 @@ fun TripSheet(
                 if (pos >= 0 && r.stops.isNotEmpty()) add(kotlin.math.round(pos).toInt().coerceIn(0, r.stops.lastIndex))
                 r.stops.forEachIndexed { i, s -> if (s.hang) add(i) }
             }
-            r.stops.forEachIndexed { i, s ->
+            // je Halt eine feste Gruppe (key) und kein vorzeitiges return aus der Schleife: Absturzberichte zeigten
+            // ArrayIndexOutOfBounds beim Einfuegen in diese Spalte, wenn sich die ein-/ausgeblendeten Halte aenderten
+            r.stops.forEachIndexed { i, s -> androidx.compose.runtime.key(i) {
                 if (i !in keep) {
                     if (i - 1 in keep) {   // erste ausgeblendete Zeile einer Luecke: Platzhalter
                         val n = (i until r.stops.size).takeWhile { it !in keep }.size
@@ -532,8 +534,7 @@ fun TripSheet(
                             Icon(RbIcons.chevronDown, "alle Halte zeigen", tint = Rb.c.primary, modifier = Modifier.size(Dim.icon))
                         }
                     }
-                    return@forEachIndexed
-                }
+                } else {
                 val done = pos >= 0 && i < pos - 0.01
                 val here = pos >= 0 && kotlin.math.abs(pos - i) < 0.5
                 val end = i == 0 || i == r.stops.size - 1
@@ -563,7 +564,8 @@ fun TripSheet(
                     if (here) Text("Zug hier", style = Ts.smallStrong, color = train)
                     else Text(s.time, style = if (end) Ts.textStrong else Ts.text, color = if (done) Rb.c.muted else Rb.c.onSurface)
                 }
-            }
+                }
+            } }
             if (allStops && r.stops.size > 5) Text("Weniger Halte", style = Ts.small, color = Rb.c.primary,
                 modifier = Modifier.clip(RoundedCornerShape(Dim.rButton)).clickable { allStops = false }
                     .heightIn(min = Dim.touch).padding(horizontal = Dim.s8, vertical = 14.dp))

@@ -50,6 +50,17 @@ object WhatsNew {
     data class Release(val code: Int, val name: String, val items: List<Item>)
 
     val RELEASES: List<Release> = listOf(
+        Release(23, "0.17.5", listOf(
+            Item(RbIcons.check, "Kein Absturz mehr im Zugdetail",
+                "War das Detailblatt eines Zugs offen, während neue Daten kamen, konnte die App abstürzen. Das ist behoben."),
+            Item(RbIcons.location, "Erst losfahren, wenn der Zug fährt",
+                "Wer am Bahnsteig hin und her geht, wird nicht mehr als abgefahren erkannt. So springt auch die Karte nicht mehr zu deinem Standort."),
+            Item(RbIcons.rides, "Karten auch während der Fahrt",
+                "Unterwegs kommst du jetzt direkt zu deinen Fahrkarten und dem Stempelheft. Und „Fahrt gespeichert“ öffnet gleich die neue Karte."),
+            Item(RbIcons.play, "Neue Karten auspacken",
+                "Eine neue Fahrkarte kommt aus dem Automaten, nach langer Verspätung geknickt oder zerknittert aus der Jackentasche. " +
+                    "Antippen deckt sie auf. Abschalten unter Darstellung › Effekte."),
+        )),
         Release(22, "0.17.4", listOf(
             Item(RbIcons.check, "Mitfahren auf Android 16",
                 "Auf manchen Handys mit Android 16 stürzte die App ab, sobald du „Ich fahre mit“ angetippt hast. Das ist behoben, " +

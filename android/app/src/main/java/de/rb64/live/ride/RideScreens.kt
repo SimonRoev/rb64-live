@@ -73,7 +73,7 @@ private val TAG_TEXT = linkedMapOf("signal" to "Vor Signal", "voll" to "Sehr vol
 
 /** Laufende Fahrt: Kopf mit Geschwindigkeit, Halte mit gemessenen Zeiten, Markierungen, Beenden. */
 @Composable
-fun RideScreen(s: RideState) {
+fun RideScreen(s: RideState, onOpenCards: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val deps = Analyzer.departures(s.events)
     val reached = s.events.mapNotNull { it.station }.toSet()
@@ -147,6 +147,16 @@ fun RideScreen(s: RideState) {
                 Modifier.fillMaxWidth(), icon = RbIcons.stop)
             Text("Am Ziel endet die Aufzeichnung von selbst. Gespeichert werden nur Punkte entlang der Strecke.",
                 style = Ts.small, color = Rb.c.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            // gesammelte Karten auch waehrend der Fahrt (die Fahrtenliste ist solange durch diese Seite ersetzt)
+            onOpenCards?.let { open ->
+                Spacer(Modifier.height(Dim.s8))
+                RbCard(onClick = open, padding = Dim.s12) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Deine Karten und das Stempelheft", style = Ts.textStrong, modifier = Modifier.weight(1f).padding(start = Dim.s4))
+                        Icon(RbIcons.arrowRight, null, tint = Rb.c.muted, modifier = Modifier.padding(start = Dim.s8).size(Dim.iconSmall))
+                    }
+                }
+            }
         }
     }
 }
@@ -190,6 +200,12 @@ fun SummaryScreen(s: RideState, onBack: () -> Unit) {
             val hist by RideStore.history.collectAsState()
             val ticket = remember(s.info.id, hist.size) { Tickets.of(ctx, s, hist) }
             TicketCard(ticket, Modifier.fillMaxWidth().padding(top = Dim.s8))
+            // neue Karte: erst auspacken (bildschirmfuellend, jederzeit zu ueberspringen)
+            var unbox by remember(s.info.id) { androidx.compose.runtime.mutableStateOf(RideStore.unboxPending(ctx, s.info.id)) }
+            if (unbox) androidx.compose.ui.window.Dialog(onDismissRequest = { unbox = false; RideStore.unboxDone(ctx) },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+                TicketUnboxing(ticket, onDone = { unbox = false; RideStore.unboxDone(ctx) })
+            }
             // Teilen sitzt unter der Karte, nicht auf ihr (dort liegen die Gesten)
             var shareCard by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

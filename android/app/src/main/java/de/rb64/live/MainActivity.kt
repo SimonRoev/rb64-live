@@ -623,9 +623,11 @@ private fun RidesScreen(ride: de.rb64.live.ride.RideState?, onGoDepartures: () -
         if (reviewReq && rides.isNotEmpty()) { review = de.rb64.live.ride.MonthReviews.pending(rides); reviewReq = false }
     }
     BackHandler(enabled = ride == null && open != null) { openId = null }
-    BackHandler(enabled = ride == null && open == null && book) { book = false }
+    BackHandler(enabled = (ride != null || open == null) && book) { book = false }
     when {
-        ride != null -> de.rb64.live.ride.RideScreen(ride)
+        // waehrend der Fahrt: Karten und Stempelheft ueber die Fahrt-Seite (zurueck fuehrt wieder zur Fahrt)
+        ride != null && book -> de.rb64.live.ride.StampBookScreen(rides, onBack = { book = false }, startTab = 1)
+        ride != null -> de.rb64.live.ride.RideScreen(ride, onOpenCards = if (rides.isNotEmpty()) ({ book = true }) else null)
         // je Fahrt eigener Zustand (Karte, Auswahl, Loch, Zettel) - sonst zeigt eine andere Fahrt alte Werte oder stuerzt ab
         open != null -> androidx.compose.runtime.key(open.info.id) { de.rb64.live.ride.SummaryScreen(open, onBack = { openId = null }) }
         book -> de.rb64.live.ride.StampBookScreen(rides, onBack = { book = false })
@@ -975,7 +977,7 @@ private fun VisualsScreen(onBack: () -> Unit) {
             Text("Das Widget folgt immer dem Farbschema des Systems.", style = Ts.small, color = Rb.c.muted)
 
             // Anzeige (welche Infos zu sehen sind) getrennt von reiner Dekoration - "Alle aus" soll keine Infos abschalten
-            val decor = setOf("shadows", "color_header", "daytime_header", "animations")
+            val decor = setOf("shadows", "color_header", "daytime_header", "animations", "unbox")
             SectionHeader("Anzeige")
             RbCard(padding = Dim.s8) {
                 VISUAL_OPTIONS.filter { it.first !in decor }.forEach { (k, title, sub) ->

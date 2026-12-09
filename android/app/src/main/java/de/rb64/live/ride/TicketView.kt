@@ -31,6 +31,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -507,7 +511,13 @@ private fun EntwerterStamp(t: Ticket) {
         else -> Triple("AM ZIEL", "+$d", "MIN")
     }
     // feste Groesse: die Einblendungen duerfen ueberstehen, ohne den Text links zu verdraengen
-    Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+    val stampIn = LocalStampIn.current      // beim Auspacken: setzt mit kleinem Federn auf
+    Box(Modifier.size(92.dp).graphicsLayer {
+        if (stampIn != null) {
+            alpha = (stampIn * 3f).coerceIn(0f, 1f)
+            val s = 1.9f - 0.9f * stampIn; scaleX = s; scaleY = s; rotationZ = -14f * (1f - stampIn)
+        }
+    }, contentAlignment = Alignment.Center) {
         // Doppelstempel: blasser zweiter Abdruck, leicht versetzt
         if (t.variant?.id == "double") Canvas(Modifier.size(92.dp).wrapContentSize(unbounded = true).offset(x = (-10).dp, y = 7.dp).rotate(-4f).size(92.dp)) {
             drawCircle(col.copy(alpha = 0.3f), size.minDimension / 2 - 2.dp.toPx(), style = Stroke(3.dp.toPx()))
@@ -829,5 +839,220 @@ fun TicketMini(t: Ticket, modifier: Modifier = Modifier) {
             .graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f) }) {
             SharedContent(true) { TicketFront(t) }
         }
+    }
+}
+
+/* ================================================================== Auspacken */
+
+/** Fortschritt des Entwerter-Stempels beim Auspacken: null = Stempel steht einfach da, 0 = noch nicht, 1 = gesetzt. */
+private val LocalStampIn = androidx.compose.runtime.compositionLocalOf<Float?> { null }
+
+private enum class Unbox { PRINT, READY, HALF, OPEN, DONE }
+
+private val UNBOX_BG = Color(0xFF0A2E35)
+private const val FOLD_AT = 0.565f      // Knicklinie (passt zur gezeichneten Linie im Gebrauchsspuren-Overlay)
+
+// zerknuellt: Umriss als Knaeuel, halb glatt, glatt (je 12 Punkte, Anteile der Kartengroesse)
+private val BALL = floatArrayOf(.34f, .30f, .47f, .24f, .60f, .29f, .70f, .27f, .74f, .41f, .69f, .55f, .72f, .68f, .58f, .73f, .44f, .70f, .30f, .72f, .27f, .57f, .31f, .43f)
+private val HALF = floatArrayOf(.03f, .04f, .30f, .01f, .70f, .05f, .97f, .02f, .99f, .35f, .95f, .64f, .98f, .97f, .64f, .94f, .35f, .99f, .02f, .96f, .05f, .62f, .01f, .30f)
+private val FLAT = floatArrayOf(0f, 0f, .33f, 0f, .66f, 0f, 1f, 0f, 1f, .33f, 1f, .66f, 1f, 1f, .66f, 1f, .33f, 1f, 0f, 1f, 0f, .66f, 0f, .33f)
+
+private fun crumpleShape(s: Float) = androidx.compose.foundation.shape.GenericShape { size, _ ->
+    val (a, b, f) = if (s <= 0.5f) Triple(BALL, HALF, s / 0.5f) else Triple(HALF, FLAT, (s - 0.5f) / 0.5f)
+    for (i in 0 until 12) {
+        val x = (a[2 * i] + (b[2 * i] - a[2 * i]) * f) * size.width
+        val y = (a[2 * i + 1] + (b[2 * i + 1] - a[2 * i + 1]) * f) * size.height
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+}
+
+/** Karte mit fester Schriftgroesse (wie [TicketCard]) - sonst laufen Namen und Stempel ueber die Kanten. */
+@Composable
+private fun FixedText(content: @Composable () -> Unit) {
+    val d = LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides androidx.compose.ui.unit.Density(d.density, 1f), content = content)
+}
+
+/**
+ * Neue Karte auspacken (abschaltbar unter Darstellung): Der Automat druckt sie mit der Rueckseite nach oben, Antippen dreht
+ * sie um, dann setzt der Entwerter auf. Geknickte Karten (ab 30 min Verspaetung) kommen aus der Jackentasche und werden
+ * aufgeklappt, zerknuellte (ab 60 min) in zwei Schritten glattgestrichen. Ueberspringen geht immer; kein Ton, keine Vibration.
+ */
+@Composable
+fun TicketUnboxing(t: Ticket, onDone: () -> Unit) {
+    val pocket = t.wear == Wear.FOLD || t.wear == Wear.CRUMPLED
+    var phase by remember { mutableStateOf(Unbox.PRINT) }
+    val scope = rememberCoroutineScope()
+    val enter = remember { Animatable(0f) }     // 0 = noch im Automaten bzw. in der Tasche, 1 = liegt da
+    val turn = remember { Animatable(0f) }      // Automat: umdrehen, Knick: aufklappen (0 -> 1)
+    val smooth = remember { Animatable(0f) }    // zerknuellt: 0 Knaeuel, 0.5 halb, 1 glatt
+    val stamp = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        enter.animateTo(1f, tween(if (pocket) 800 else 1150, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        if (phase == Unbox.PRINT) phase = Unbox.READY
+    }
+    fun open() = scope.launch {
+        phase = Unbox.OPEN
+        if (t.wear == Wear.CRUMPLED) smooth.animateTo(1f, tween(450)) else turn.animateTo(1f, tween(if (pocket) 600 else 550))
+        stamp.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f))
+        phase = Unbox.DONE
+    }
+    fun tap() {
+        when (phase) {
+            Unbox.PRINT, Unbox.READY ->
+                if (t.wear == Wear.CRUMPLED) { phase = Unbox.HALF; scope.launch { smooth.animateTo(0.5f, tween(450)) } } else open()
+            Unbox.HALF -> open()
+            else -> {}
+        }
+    }
+    val hint = when {
+        t.wear == Wear.CRUMPLED -> if (phase == Unbox.HALF) "Noch einmal" else "Antippen zum Glattstreichen"
+        t.wear == Wear.FOLD -> "Antippen zum Auseinanderfalten"
+        else -> "Antippen zum Aufdecken"
+    }
+    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "unbox").animateFloat(0.55f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(800), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
+
+    Column(Modifier.fillMaxSize().background(UNBOX_BG).systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("NEUE FAHRKARTE", style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, color = Color.White.copy(alpha = 0.75f)),
+                modifier = Modifier.weight(1f))
+            Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp))
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { onDone() }.padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center) {
+                Text("Überspringen", style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White))
+            }
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            val cardW = minOf(maxWidth - 40.dp, 380.dp)
+            val head = if (pocket) 76.dp else 108.dp
+            val sc = ((maxHeight - head - 12.dp) / 480.dp).coerceIn(0.5f, 1f)
+            val screenH = with(LocalDensity.current) { maxHeight.toPx() }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!pocket) FixedText { TicketMachine(cardW * sc + 36.dp, phase == Unbox.PRINT) }
+                else Text("Lange gewartet – die Karte hat in der Jackentasche gelitten.",
+                    style = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, color = Color.White.copy(alpha = 0.8f), textAlign = TextAlign.Center),
+                    modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 16.dp).height(44.dp))
+                // Kartenflaeche; beim Automaten oben abgeschnitten = die Karte steckt noch im Schlitz
+                Box(Modifier.width(cardW * sc).height(480.dp * sc)
+                    .drawWithContent { if (pocket) drawContent() else clipRect(-2000f, 0f, size.width + 2000f, size.height + 2000f) { this@drawWithContent.drawContent() } }
+                    .pointerInput(Unit) { detectTapGestures { tap() } },
+                    contentAlignment = Alignment.TopCenter) {
+                    FixedText {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalStampIn provides stamp.value) {
+                            val card = Modifier.wrapContentSize(Alignment.TopCenter, unbounded = true).requiredSize(cardW, 480.dp)
+                            when (t.wear) {
+                                Wear.FOLD -> Box(card.graphicsLayer {
+                                    scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                                    translationY = (1f - enter.value) * screenH; rotationZ = -7f * (1f - enter.value)
+                                }) { FoldedTicket(t, turn.value) }
+                                Wear.CRUMPLED -> Box(card.graphicsLayer {
+                                    val s = smooth.value
+                                    scaleX = sc * (if (s < 0.5f) 1.3f - 0.6f * s else 1f); scaleY = scaleX     // Knaeuel etwas groesser, dann Kartengroesse
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.5f)
+                                    // um die Mitte skaliert: auf die verkleinerte Flaeche zurueckschieben
+                                    translationY = (1f - enter.value) * screenH - size.height * (1f - sc) / 2f
+                                    rotationZ = -10f * (1f - s) - 7f * (1f - enter.value)
+                                    clip = true; shape = crumpleShape(s)
+                                }) {
+                                    TicketFront(t)
+                                    Canvas(Modifier.fillMaxSize()) { crumpleShade(1f - smooth.value) }
+                                }
+                                else -> Box(card.graphicsLayer {
+                                    scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                                    translationY = -(size.height * sc + 40f) * (1f - enter.value)
+                                    rotationY = turn.value * 180f; cameraDistance = 16f * density
+                                }) {
+                                    if (turn.value < 0.5f) TicketBack(t)
+                                    else Box(Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }) { TicketFront(t) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(104.dp), contentAlignment = Alignment.Center) {
+            when (phase) {
+                Unbox.READY, Unbox.HALF -> Text(hint, style = TextStyle(fontSize = 15.sp, color = Color.White.copy(alpha = pulse)),
+                    modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { tap() }.padding(12.dp))
+                Unbox.DONE -> Box(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(Color.White)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { onDone() }.padding(horizontal = 28.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text("Zur Auswertung", style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = PETROL))
+                }
+                else -> {}
+            }
+        }
+    }
+}
+
+/** Geknickte Karte: unterer Teil nach oben umgeschlagen (man sieht seine Rueckseite), [open] 0 -> 1 klappt ihn herunter. */
+@Composable
+private fun FoldedTicket(t: Ticket, open: Float) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val h = maxHeight
+        val w = maxWidth
+        val top = h * FOLD_AT
+        Box(Modifier.fillMaxWidth().height(top).clipToBounds()) {
+            Box(Modifier.wrapContentSize(Alignment.TopCenter, unbounded = true).requiredSize(w, h)) { TicketFront(t) }
+        }
+        val angle = 180f * (1f - open)
+        Box(Modifier.offset(y = top).fillMaxWidth().height(h - top).graphicsLayer {
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f); rotationX = angle; cameraDistance = 16f * density
+        }) {
+            if (angle <= 90f) Box(Modifier.fillMaxSize().clipToBounds()) {
+                Box(Modifier.wrapContentSize(Alignment.BottomCenter, unbounded = true).requiredSize(w, h)) { TicketFront(t) }
+            } else {
+                // Rueckseite der umgeschlagenen Haelfte; ihre abgerundete Unterkante liegt jetzt oben
+                val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+                Box(Modifier.fillMaxSize().graphicsLayer { rotationX = 180f }.shadow(8.dp, shape).clip(shape).background(PAPER_WORN),
+                    contentAlignment = Alignment.Center) {
+                    Text("RÜCKSEITE", style = SANS.copy(fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, color = PETROL.copy(alpha = 0.35f)))
+                }
+            }
+        }
+    }
+}
+
+/** Fahrkartenautomat: Anzeige, Lampe (gelb blinkend beim Drucken, dann gruen) und Ausgabeschlitz. */
+@Composable
+private fun TicketMachine(width: androidx.compose.ui.unit.Dp, printing: Boolean) {
+    val blink by androidx.compose.animation.core.rememberInfiniteTransition(label = "led").animateFloat(1f, 0.25f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(250), androidx.compose.animation.core.RepeatMode.Reverse), label = "led")
+    Column(Modifier.padding(top = 14.dp).width(width).clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 6.dp)).background(Color(0xFF164B55))
+        .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF072226)).padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart) {
+                Text(if (printing) "Fahrkarte wird gedruckt …" else "Bitte Fahrkarte entnehmen",
+                    style = MONO.copy(fontSize = 12.sp, color = Color(0xFF9EE6C9)), maxLines = 1)
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.size(10.dp).clip(CircleShape).background(if (printing) Color(0xFFF59E0B).copy(alpha = blink) else Color(0xFF34D399)))
+        }
+        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF020B0D)))
+    }
+}
+
+/** Schatten und Lichtkanten eines zerknuellten Blatts (verblassen beim Glattstreichen, [a] = Staerke 0..1). */
+private fun DrawScope.crumpleShade(a: Float) {
+    if (a <= 0f) return
+    val sx = size.width / 300f; val sy = size.height / 380f
+    drawRect(Color(0xFF3C2814).copy(alpha = 0.16f * a))
+    val tris = listOf(
+        floatArrayOf(90f, 110f, 150f, 95f, 135f, 170f) to Color.Black.copy(alpha = 0.28f),
+        floatArrayOf(150f, 95f, 210f, 120f, 165f, 160f) to Color.White.copy(alpha = 0.35f),
+        floatArrayOf(100f, 175f, 160f, 165f, 120f, 240f) to Color.White.copy(alpha = 0.30f),
+        floatArrayOf(160f, 165f, 215f, 190f, 185f, 255f) to Color.Black.copy(alpha = 0.30f),
+        floatArrayOf(110f, 245f, 175f, 250f, 140f, 290f) to Color.Black.copy(alpha = 0.22f),
+        floatArrayOf(175f, 250f, 215f, 215f, 205f, 280f) to Color.White.copy(alpha = 0.28f),
+        floatArrayOf(200f, 130f, 225f, 175f, 210f, 200f) to Color.Black.copy(alpha = 0.25f),
+        floatArrayOf(85f, 190f, 105f, 140f, 120f, 210f) to Color.Black.copy(alpha = 0.20f),
+    )
+    for ((p, c) in tris) {
+        drawPath(Path().apply { moveTo(p[0] * sx, p[1] * sy); lineTo(p[2] * sx, p[3] * sy); lineTo(p[4] * sx, p[5] * sy); close() },
+            c.copy(alpha = c.alpha * a))
     }
 }

@@ -1,10 +1,10 @@
 {
-  "versionCode": 22,
-  "versionName": "0.17.4",
-  "date": "2026-12-08",
+  "versionCode": 23,
+  "versionName": "0.17.5",
+  "date": "2026-12-09",
   "url": "https://simonroev.github.io/rb64-live/download/rb64-live.apk",
   "page": "https://simonroev.github.io/rb64-live/#download",
-  "sha256": "18e1ef52319fa2882df92db843bae68403523467f19421a5ccc063c5fde10427",
-  "size": 6779662,
-  "notes": "Absturz bei „Ich fahre mit“ auf Android 16 behoben, Abfahrtszeiten immer richtig"
+  "sha256": "e7d544b50ba994966e976acde195962e993d48c158155c70e8bda9ce3c95398f",
+  "size": 6796050,
+  "notes": "Absturz im Zugdetail behoben, Abfahrt am Bahnsteig, Karten während der Fahrt, neue Karten auspacken"
 }

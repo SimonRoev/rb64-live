@@ -151,7 +151,7 @@ private fun rarityColors(r: Rarity): Pair<Color, Color> = when (r) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun StampBookScreen(rides: List<RideMeta>, onBack: () -> Unit) {
+fun StampBookScreen(rides: List<RideMeta>, onBack: () -> Unit, startTab: Int = 0) {
     val ctx = LocalContext.current
     val book by produceState<Tickets.Book?>(null, rides) { value = withContext(Dispatchers.IO) { Tickets.book(ctx, rides) } }
     val names = Stations.all.map { it.name }
@@ -190,7 +190,7 @@ fun StampBookScreen(rides: List<RideMeta>, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Stempelheft", onBack = onBack)
         // Reiter: Heft (Stempel) oder Karten (alle gesammelten Fahrkarten)
-        var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+        var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(startTab) }
         Row(Modifier.fillMaxWidth().padding(start = Dim.s16, end = Dim.s16, top = Dim.s8), horizontalArrangement = Arrangement.spacedBy(Dim.s8)) {
             listOf("Heft", "Karten ${rides.size}").forEachIndexed { i, label ->
                 val on = i == tab

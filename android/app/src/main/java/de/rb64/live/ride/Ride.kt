@@ -312,6 +312,8 @@ object RideStore {
         val done = s.copy(info = s.info.copy(weather = wx), ended = System.currentTimeMillis(),
             events = Analyzer.withArrival(Analyzer.events(s.points), s.points, s.info.to))
         writeSafe(rideFile(ctx, done.info.id), toJson(done).toString())
+        // neue Karte: beim ersten Oeffnen der Auswertung auspacken (aeltere Fahrten nie)
+        de.rb64.live.Repo.prefs(ctx).edit().putString(UNBOX_KEY, done.info.id).apply()
         val before = _history.value.map { it.id }.toSet()
         _history.update { h -> (listOf(meta(done)) + h.filter { it.id != done.info.id }).take(MAX_RIDES) }
         saveIndex(ctx)
@@ -325,6 +327,18 @@ object RideStore {
     }
 
     /** Laufende Aufzeichnung verwerfen (nie losgefahren). */
+    const val UNBOX_KEY = "unbox_pending"
+
+    /** Soll die Karte dieser Fahrt jetzt ausgepackt werden? (neu, Einstellung an, Animationen nicht abgeschaltet) */
+    fun unboxPending(ctx: Context, id: String): Boolean {
+        if (de.rb64.live.Repo.prefs(ctx).getString(UNBOX_KEY, null) != id) return false
+        if (!de.rb64.live.Repo.visuals(ctx).on("unbox")) return false
+        // Android "Animationen entfernen": Auspacken faellt weg
+        return android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    }
+
+    fun unboxDone(ctx: Context) { de.rb64.live.Repo.prefs(ctx).edit().remove(UNBOX_KEY).apply() }
+
     fun discard(ctx: Context) { _state.value = null; android.util.AtomicFile(file(ctx)).delete() }
 
 
