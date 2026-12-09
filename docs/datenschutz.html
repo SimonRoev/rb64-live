@@ -24,7 +24,7 @@
 <main class="wrap">
   <article class="doc">
     <h1>Datenschutzerklärung</h1>
-    <p>für die Android-App „RB64 Live“ · Stand: 1. Dezember 2026</p>
+    <p>für die Android-App und die Web-App „RB64 Live“ · Stand: 9. Dezember 2026</p>
 
     <h2>Verantwortlich</h2>
     <p>Simon Rövekamp<br>
@@ -100,6 +100,18 @@
       erkennbar, wer mitfährt. Ausschalten kannst du das jederzeit in den Einstellungen.</p>
     <p>Rechtsgrundlage: Art. 6 Abs. 1 lit. a DSGVO (deine Einwilligung durch das Einschalten).</p>
 
+    <h2>2b. Web-App (iPhone und Browser)</h2>
+    <p>Die Web-App unter <code>simonroev.github.io/rb64-live/app/</code> zeigt Abfahrten und Ankünfte. Dafür meldet sie sich wie
+      die Android-App anonym bei Firebase an und liest die aktuellen Zugdaten; welche Strecke du anschaust, bleibt nur in deinem
+      Browser gespeichert.</p>
+    <p>Tippst du bei einem Zug auf <strong>„Bescheid geben“</strong>, speichert die Web-App unter deiner anonymen Kennung das Push-Token
+      deines Browsers und den Zug (Zugnummer, Ein- und Ausstieg, Datum). Anders als die Android-App kann die Web-App nicht selbst
+      im Hintergrund entscheiden, ob sie dich benachrichtigt – auf dem iPhone muss jede Push-Nachricht sichtbar sein. Deshalb
+      prüft unser Server diesen einen Zug und schickt dir eine Meldung, wenn sich die Abfahrt um mindestens 2 Minuten ändert oder
+      der Zug ausfällt. Der Zug wird nach der Ankunft gelöscht, spätestens am nächsten Tag, und nicht mit Fahrten oder anderen
+      Daten verknüpft. „Kein Bescheid mehr“ löscht ihn sofort.</p>
+    <p>Rechtsgrundlage: Art. 6 Abs. 1 lit. a DSGVO (deine Einwilligung durch „Bescheid geben“ und das Erlauben von Mitteilungen).</p>
+
     <h2>3. Mitfahr-Vorschlag am Bahnhof</h2>
     <p>Wenn du diese Funktion einschaltest, legt die App über die Google-Play-Dienste Bereiche um die Bahnhöfe deiner Strecken
       fest (Geofencing). Android meldet der App nur „du bist seit einer Minute am Bahnhof X“. Dein Standort wird dafür
@@ -115,7 +127,8 @@
 
     <h2>4. Was auf dem Handy bleibt</h2>
     <p>Deine Strecken, Zeitfenster, angehefteter Zug, Darstellung und deine Fahrten-Liste werden nur auf deinem Gerät
-      gespeichert. Ob und wann eine Benachrichtigung erscheint, entscheidet die App auf deinem Gerät.</p>
+      gespeichert. Ob und wann eine Benachrichtigung erscheint, entscheidet die App auf deinem Gerät. Ausnahme ist
+      „Bescheid geben“ in der Web-App (siehe 2b).</p>
 
     <h2>5. Empfänger und Speicherort</h2>
     <ul>
@@ -138,6 +151,7 @@
         „Nur auf dem Handy“ (die Fahrt bleibt anonym auf dem Server und wird weiter ausgewertet).</li>
       <li><strong>Live-Position:</strong> in Firebase bis zum Ende der Fahrt, spätestens 15 Minuten nach der letzten Position;
         auf unserem Server ohne deine Kennung höchstens 2 Tage (siehe 2a).</li>
+      <li><strong>Beobachteter Zug (Web-App):</strong> bis zur Ankunft, spätestens bis zum nächsten Tag.</li>
       <li><strong>Kennung und Push-Token:</strong> solange die App installiert ist. Nach dem Deinstallieren wird das Token ungültig;
         Geräte, deren Push-Token ungültig geworden ist (z. B. App deinstalliert) und die sich 120 Tage nicht gemeldet haben,
         löschen wir.</li>
